@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Launch Radar — 184 protocols with no token yet</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>Token Launch Radar</h1>
+    <p class="sub">Which DefiLlama protocols still have no token — and what their launch would be worth.</p>
+  </div>
+  <div class="stats" id="stats"></div>
+</header>
+
+<section class="note">
+  <strong>How to read this board.</strong>
+  A protocol counts as “no token” only when the snapshot shows <em>no on-chain token address, no market cap and no CoinGecko listing</em>.
+  Centralised exchanges, chains, canonical bridges, liquid staking / restaking, staking pools and stablecoin wrappers are excluded, as are
+  wrapped / staked products whose underlying asset already trades (wrapped BTC, bridged USDT, Chainlink CCIP, …).
+  Implied value = TVL × category multiple × 7-day growth factor × chain breadth, with vault curators discounted 70% (their TVL is curated
+  AUM, double-counted in the underlying protocols). It is a model estimate, not a valuation. Farming a protocol that has never confirmed
+  a token is speculation — see the warnings on every detail view.
+  <span id="meta"></span>
+</section>
+
+<section class="top10" id="top10">
+  <h2>Top 10 by implied launch value</h2>
+  <div id="top10bars"></div>
+</section>
+
+<section class="controls" id="controls">
+  <input id="q" type="search" placeholder="Search protocol…" aria-label="Search protocol">
+  <select id="fCategory" aria-label="Category"><option value="">All categories</option></select>
+  <select id="fChain" aria-label="Chain"><option value="">All chains</option></select>
+  <select id="fRisk" aria-label="Risk">
+    <option value="">Any risk</option><option value="low">Low risk</option>
+    <option value="medium">Medium risk</option><option value="high">High risk</option>
+  </select>
+  <select id="fScore" aria-label="Minimum score">
+    <option value="0">Score ≥ 0</option><option value="60">Score ≥ 60</option>
+    <option value="70">Score ≥ 70</option><option value="80">Score ≥ 80</option>
+  </select>
+  <select id="fSort" aria-label="Sort by">
+    <option value="score">Sort: Radar score</option><option value="tvl">Sort: TVL</option>
+    <option value="implied">Sort: Implied value</option><option value="likelihood">Sort: Airdrop likelihood</option>
+    <option value="name">Sort: Name A–Z</option>
+  </select>
+  <button id="reset" type="button">Reset</button>
+  <span id="count" class="count"></span>
+</section>
+
+<main>
+  <table id="board">
+    <thead><tr>
+      <th>#</th><th>Protocol</th><th>Category</th><th>Chains</th>
+      <th class="num">TVL</th><th class="num">7d</th>
+      <th class="num">Implied value</th><th class="num">Score</th><th class="num">Airdrop</th><th>Risk</th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <p class="empty" id="empty" hidden>No protocols match these filters.</p>
+</main>
+
+<aside id="detail" class="detail" hidden>
+  <button id="closeDetail" type="button" aria-label="Close detail">×</button>
+  <div id="detailBody"></div>
+</aside>
+
+<footer>
+  <p>Data: DefiLlama public API snapshot, <span id="snapDate"></span>. 184 protocols, TVL &gt; $5M, no token evidenced.
+  Built for make.fun bounty token-radar-01 — $1,325, ends 14 Dec 2026 10:00 UTC. This dashboard renders with no network.</p>
+</footer>
+
+<script src="board-data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
