@@ -1,10 +1,7 @@
-// GRANDMA'S POND PANIC — The Fish Steal Your Hats!
+// GRANDMA'S POND PANIC — The Fish Steal Your Hats!  (v4 improved)
 // 120 Depths · 72 Species · 12 Hat Barons · 8 Modes · 60 Medals
-// Cast, hook the bite, reel in the green zone. Let the tension hit red
-// and the fish leaps out and steals a hat off your rack instead.
-// Deterministic ?shot=fight|catch|shop|map&seed=7 scenes for screenshots.
-// Revision 2: banner/meter/rod geometry fixed from screenshot review —
-// the hat stack, tension meter and line-to-mouth all read in frame 1.
+// Improvements: localStorage persistence, functional modes & shop items,
+// medal tracking, better reeling feedback, rod progression.
 
 import { PONDS, TOTAL_DEPTHS, SPECIES, BOSSES, MODES, MEDALS, SHOP,
   speciesAtDepth, bossAtDepth } from './data.js';
@@ -17,20 +14,42 @@ const c = cv.getContext('2d');
 const params = new URLSearchParams(location.search);
 const SHOT = params.get('shot');
 let seed = parseInt(params.get('seed') || '7', 10) || 7;
-function rng() { // mulberry32: same seed, same pond, same screenshots
+function rng() {
   seed |= 0; seed = seed + 0x6D2B79F5 | 0;
   let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
   t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
   return ((t ^ t >>> 14) >>> 0) / 4294967296;
 }
 
+const SAVE_KEY = 'grandma-pond-panic-v4';
+function loadSave() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return null;
+}
+function saveGame() {
+  const data = {
+    score: G.score, coins: G.coins, depth: G.depth, mode: G.mode,
+    hats: G.hats, caught: G.caught, combo: G.combo, bestCombo: G.bestCombo,
+    day: G.day, log: G.log.slice(0, 20), medalsWon: G.medalsWon,
+    rod: G.rod, insurance: G.insurance, bait: G.bait, owned: G.owned
+  };
+  localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+}
+
 const G = {
-  scene: 'title', t: 0, score: 12480, coins: 386, depth: 47, mode: 0,
-  hats: 23, caught: 31, combo: 9, bestCombo: 14, day: 3,
-  log: [], medalsWon: 17, rod: 1,
+  scene: 'title', t: 0, score: 0, coins: 100, depth: 1, mode: 0,
+  hats: 0, caught: 0, combo: 0, bestCombo: 0, day: 1,
+  log: [], medalsWon: 0, rod: 1, insurance: 0, bait: 0, owned: [0],
   castPower: 0, bobber: null, biteAt: 0, fish: null, tension: 0.45,
-  reel: 0, stealT: 0, banner: '', bannerT: 0, shopSel: 4, msg: '',
+  reel: 0, stealT: 0, banner: '', bannerT: 0, shopSel: 0, msg: '',
+  rushTime: 0, modeActive: false
 };
+const saved = loadSave();
+if (saved) Object.assign(G, saved);
+
 const keys = {};
 addEventListener('keydown', e => {
   if (e.repeat) return;
@@ -42,26 +61,69 @@ cv.addEventListener('pointerdown', () => press('Space'));
 
 function banner(s, secs = 2.2) { G.banner = s; G.bannerT = secs; }
 
+function checkMedals() {
+  const won = [];
+  MEDALS.forEach((m, i) => {
+    if (G.medalsWon > i) return;
+    let ok = false;
+    if (m.name.includes('First Cast') && G.caught >= m.need) ok = true;
+    else if (m.name.includes('Hat Trick') && G.hats >= m.need) ok = true;
+    else if (m.name.includes('Combo Keeper') && G.bestCombo >= m.need) ok = true;
+    else if (m.name.includes('Baron') && G.log.some(l => l.hat.includes('Stack'))) ok = true;
+    else if (m.name.includes('Deep') && G.depth >= m.need) ok = true;
+    if (ok) {
+      G.medalsWon = i + 1;
+      won.push(m.name);
+    }
+  });
+  if (won.length) {
+    banner(`MEDAL: ${won[0]}!`, 2.5);
+    sfx('fanfare');
+  }
+}
+
 function press(code) {
   if (SHOT) return;
   if (code >= 'Digit1' && code <= 'Digit8') {
     G.mode = Number(code.slice(5)) - 1;
-    banner(`${MODES[G.mode].name.toUpperCase()}!`, 1.6); sfx('pop');
+    G.modeActive = true;
+    if (G.mode === 1) G.rushTime = 90;
+    banner(`${MODES[G.mode].name.toUpperCase()}!`, 1.6);
+    sfx('pop');
     return;
   }
   if (code === 'KeyM') { G.scene = G.scene === 'map' ? 'pond' : 'map'; sfx('pop'); return; }
   if (code === 'KeyS') { G.scene = G.scene === 'shop' ? 'pond' : 'shop'; sfx('pop'); return; }
   if (code === 'KeyL') { G.scene = G.scene === 'log' ? 'pond' : 'log'; sfx('pop'); return; }
   if (G.scene === 'title' && (code === 'Space' || code === 'Enter')) {
-    G.scene = 'pond'; banner('THE FISH STOLE YOUR HATS, MABEL!', 2.6); sfx('fanfare'); return;
+    G.scene = 'pond';
+    banner('THE FISH STOLE YOUR HATS, MABEL!', 2.6);
+    sfx('fanfare');
+    return;
   }
   if (G.scene === 'shop') {
     if (code === 'ArrowDown') G.shopSel = (G.shopSel + 1) % SHOP.length;
     if (code === 'ArrowUp') G.shopSel = (G.shopSel + SHOP.length - 1) % SHOP.length;
     if (code === 'Enter') {
       const it = SHOP[G.shopSel];
-      if (G.coins >= it.price) { G.coins -= it.price; G.msg = `Bought ${it.name}!`; sfx('coin'); }
-      else { G.msg = 'Not enough coins, love.'; sfx('nope'); }
+      if (G.owned.includes(G.shopSel) && it.price > 0) {
+        G.msg = 'Already owned!';
+        sfx('nope');
+        return;
+      }
+      if (G.coins >= it.price) {
+        G.coins -= it.price;
+        G.owned.push(G.shopSel);
+        if (it.name.includes('Rod')) G.rod = Math.max(G.rod, G.shopSel);
+        if (it.name.includes('Insurance')) G.insurance = 1;
+        if (it.name.includes('Bait')) G.bait += 5;
+        G.msg = `Bought ${it.name}!`;
+        sfx('coin');
+        saveGame();
+      } else {
+        G.msg = 'Not enough coins, love.';
+        sfx('nope');
+      }
     }
     return;
   }
@@ -73,70 +135,107 @@ function press(code) {
     return;
   }
   if (G.scene !== 'pond' || code !== 'Space') return;
-  if (!G.bobber && !G.fish) { // cast: power from a sweeping meter
+  if (!G.bobber && !G.fish) {
     G.castPower = 0.5 + 0.5 * Math.sin(G.t * 3.4);
-    G.bobber = { x: 470 + G.castPower * 560, y: 470 + G.castPower * 90, dip: 0 };
-    G.biteAt = G.t + 1.1 + rng() * 2.2;
+    let x = 470 + G.castPower * 560;
+    if (G.mode === 4) x += (rng() - 0.5) * 200;
+    G.bobber = { x, y: 470 + G.castPower * 90, dip: 0 };
+    G.biteAt = G.t + 1.1 + rng() * 2.2 - (G.bait > 0 ? 0.4 : 0);
+    if (G.bait > 0) G.bait--;
     sfx('cast');
   } else if (G.bobber && G.t >= G.biteAt - 0.35 && G.t <= G.biteAt + 0.8) {
-    hookFish(); // hooked the bite!
+    hookFish();
   } else if (G.bobber) {
-    G.bobber = null; banner('TOO SOON! THE FISH GIGGLES.', 1.4); sfx('nope');
+    G.bobber = null;
+    banner('TOO SOON! THE FISH GIGGLES.', 1.4);
+    sfx('nope');
   }
 }
 
 function hookFish() {
-  const boss = bossAtDepth(G.depth);
-  const sp = boss && rng() < 0.85 ? { ...boss, id: 3 + boss.id, size: 1.5 }
+  let boss = bossAtDepth(G.depth);
+  if (G.mode === 2) boss = BOSSES[Math.floor(rng() * BOSSES.length)];
+  const forceBoss = G.mode === 2 || (boss && rng() < 0.85);
+  const sp = forceBoss ? { ...boss, id: 3 + (boss?.id || 0), size: 1.5 }
     : speciesAtDepth(G.depth, rng);
-  G.fish = { sp, boss: !!boss && sp.size > 1.4, x: G.bobber.x, leap: 0,
-    hp: 40 + sp.fight * 9, maxHp: 40 + sp.fight * 9 };
+  const fightMul = G.mode === 3 ? 1.6 : 1;
+  G.fish = {
+    sp, boss: !!forceBoss, x: G.bobber.x, leap: 0,
+    hp: (40 + sp.fight * 9) * fightMul,
+    maxHp: (40 + sp.fight * 9) * fightMul
+  };
   G.bobber = null; G.tension = 0.45; G.reel = 0;
-  banner(boss ? `${sp.name.toUpperCase()} HAS YOUR HATS!` : `A ${sp.name.toUpperCase()} IN A ${sp.hat?.toUpperCase() || 'HAT'}!`, 2);
+  banner(forceBoss ? `${sp.name.toUpperCase()} HAS YOUR HATS!` : `A ${sp.name.toUpperCase()} IN A ${sp.hat?.toUpperCase() || 'HAT'}!`, 2);
   sfx('hook');
 }
 
 function landFish() {
   const sp = G.fish.sp;
   G.caught++; G.hats++; G.combo++; G.bestCombo = Math.max(G.bestCombo, G.combo);
-  const gain = sp.coins * (1 + Math.floor(G.combo / 5));
+  const gain = Math.floor(sp.coins * (1 + Math.floor(G.combo / 5)) * (G.mode === 7 ? 2 : 1));
   G.coins += gain; G.score += gain * 10 + (G.fish.boss ? 5000 : 0);
   G.log.unshift({ name: sp.name, hat: sp.hat || 'Stack of Hats', coins: gain, depth: G.depth });
   G.lastCatch = { sp, gain, boss: G.fish.boss };
   G.fish = null; G.scene = 'catch';
-  banner('HAT RECOVERED!', 2); sfx('fanfare');
+  banner('HAT RECOVERED!', 2);
+  sfx('fanfare');
+  checkMedals();
+  saveGame();
 }
 
 function stealHat() {
+  if (G.insurance > 0) {
+    G.insurance--;
+    banner('HAT INSURANCE SAVED YOU!', 2);
+    sfx('coin');
+    G.fish = null;
+    return;
+  }
   G.hats = Math.max(0, G.hats - 1); G.combo = 0; G.stealT = 1.6;
-  banner('IT STOLE ANOTHER HAT!!', 2.2); sfx('steal');
+  banner('IT STOLE ANOTHER HAT!!', 2.2);
+  sfx('steal');
   G.fish = null;
+  if (G.mode === 6 && G.hats <= 0) {
+    banner('DAY OVER — NO HATS LEFT!', 3);
+    G.scene = 'title';
+  }
+  saveGame();
 }
 
 function update(dt) {
   G.t += dt;
   if (G.bannerT > 0) G.bannerT -= dt;
   if (G.stealT > 0) G.stealT -= dt;
-  if (G.scene === 'catch' && (keys.Space || keys.Enter)) { G.scene = 'pond'; keys.Space = false; }
+  if (G.mode === 1 && G.rushTime > 0) {
+    G.rushTime -= dt;
+    if (G.rushTime <= 0) {
+      banner('RUSH OVER!', 2);
+      G.mode = 0;
+    }
+  }
+  if (G.scene === 'catch' && (keys.Space || keys.Enter)) {
+    G.scene = 'pond';
+    keys.Space = false;
+  }
   if (G.fish) {
     const f = G.fish;
     f.leap = Math.min(1, f.leap + dt * 1.4);
     const reeling = keys.Space;
-    // tension: reeling pulls it up, the fish surges in waves
-    G.tension += (reeling ? 0.34 : -0.30) * dt
+    const rodBonus = 1 + (G.rod - 1) * 0.25;
+    G.tension += (reeling ? 0.34 * rodBonus : -0.30) * dt
       + Math.sin(G.t * (2.1 + f.sp.fight * 0.22)) * 0.16 * dt;
     G.tension = Math.max(0, Math.min(1.15, G.tension));
-    if (reeling && G.tension > 0.3 && G.tension < 0.82) {
-      f.hp -= dt * (13 + G.rod * 3); G.reel += dt;
+    if (reeling && G.tension > 0.28 && G.tension < 0.85) {
+      f.hp -= dt * (13 + G.rod * 4) * rodBonus;
+      G.reel += dt;
       if (Math.random() < dt * 6) sfx('reel');
     }
     f.x += Math.sin(G.t * 1.7) * 46 * dt - (reeling ? 26 * dt : -8 * dt);
-    if (G.tension >= 1.12) stealHat();          // red zone: hat heist!
+    if (G.tension >= 1.12) stealHat();
     else if (f.hp <= 0) landFish();
   }
 }
 
-// ---------- HUD: giant, readable at thumbnail size ----------
 function hud() {
   pill(c, 18, 14, 300, 58, '#ff4757');
   text(c, `SCORE ${G.score.toLocaleString()}`, 168, 44, 31);
@@ -148,6 +247,10 @@ function hud() {
   text(c, `COMBO x${G.combo}`, 948, 44, 29);
   pill(c, 1060, 14, 202, 58, '#1e90ff');
   text(c, `DAY ${G.day} · ${G.coins}c`, 1161, 44, 28);
+  if (G.mode === 1 && G.rushTime > 0) {
+    pill(c, 18, 80, 200, 40, '#ff4757');
+    text(c, `RUSH ${Math.ceil(G.rushTime)}s`, 118, 100, 24);
+  }
   if (G.bannerT > 0) {
     const s = 1 + Math.max(0, G.bannerT - 1.9) * 0.7;
     c.save(); c.translate(W / 2, 110); c.scale(s, s);
@@ -159,7 +262,7 @@ function hud() {
 function tensionMeter() {
   const x = 400, y = 612, w = 480, h = 32;
   pill(c, x - 16, y - 14, w + 32, h + 62, 'rgba(38,50,74,.88)');
-  text(c, 'HOLD SPACE TO REEL — RED = IT STEALS A HAT!', W / 2, y + h + 24, 20, '#ffe14d');
+  text(c, `HOLD SPACE TO REEL — RED = STEAL!  (Rod Lv${G.rod})`, W / 2, y + h + 24, 20, '#ffe14d');
   rr(c, x, y, w, h, 16); c.fillStyle = '#3d4a63'; c.fill();
   c.lineWidth = 4; c.strokeStyle = INK; c.stroke();
   const grad = c.createLinearGradient(x, 0, x + w, 0);
@@ -167,15 +270,14 @@ function tensionMeter() {
   grad.addColorStop(0.84, '#ff8a3d'); grad.addColorStop(1, '#ff4757');
   rr(c, x + 3, y + 3, (w - 6) * Math.min(1, G.tension), h - 6, 13);
   c.fillStyle = grad; c.fill();
-  // safe-zone brackets
   c.fillStyle = '#fff';
-  c.fillRect(x + w * 0.3 - 3, y - 7, 6, h + 14);
-  c.fillRect(x + w * 0.82 - 3, y - 7, 6, h + 14);
-  drawHat(c, 3, x + w + 46, y + 18, 0.62, 0.2); // the prize, at the red end
+  c.fillRect(x + w * 0.28 - 3, y - 7, 6, h + 14);
+  c.fillRect(x + w * 0.85 - 3, y - 7, 6, h + 14);
+  drawHat(c, 3, x + w + 46, y + 18, 0.62, 0.2);
 }
 
 function rodAndLine(fishX, fishY, bend) {
-  const handX = 322, handY = 322; // Mabel's front fist
+  const handX = 322, handY = 322;
   const tipX = 520 + bend * 90, tipY = 176 + bend * 96;
   c.beginPath(); c.moveTo(handX - 34, handY + 26);
   c.quadraticCurveTo(452, 238 + bend * 84, tipX, tipY);
@@ -188,7 +290,6 @@ function rodAndLine(fishX, fishY, bend) {
   c.lineWidth = 1.4; c.strokeStyle = 'rgba(38,50,74,.6)'; c.stroke();
 }
 
-// ---------- scenes ----------
 function scenePond(fightPose) {
   drawPond(c, G.t, G.mode);
   const f = G.fish;
@@ -197,24 +298,20 @@ function scenePond(fightPose) {
     const fx = fightPose ? 918 : f.x, fy = fightPose ? 368 : leapY;
     const fs = f.boss ? 1.5 : 0.62 + f.sp.size * 0.55;
     splash(c, fx - 40, 500, f.boss ? 1.5 : 1, G.t);
-    // smaller hat-thieves cheering it on
     drawFish(c, 596, 548 + Math.sin(G.t * 3.1) * 10, 0.33, SPECIES[11],
       { flip: -1, rot: -0.5, hatStack: 1, mouth: 0.9 });
     drawFish(c, 1186, 470 + Math.cos(G.t * 2.7) * 9, 0.36, SPECIES[40],
       { flip: -1, rot: 0.42, hatStack: 2, mouth: 0.9 });
-    // hats already airborne: the heist in progress
     flyingHat(c, 716, 226 + Math.sin(G.t * 2.2) * 12, 4, 0.95, 0.5);
     flyingHat(c, 1128, 196 + Math.cos(G.t * 1.9) * 14, 1, 0.85, -0.42);
     flyingHat(c, 548, 356 + Math.sin(G.t * 2.6 + 2) * 10, 2, 0.68, 0.9);
-    // THE FISH: half the screen, stack of stolen hats, hook in its grin
     drawFish(c, fx, fy, fs, f.sp,
       { flip: -1, rot: -0.3 + Math.sin(G.t * 2.4) * 0.05,
         hatStack: f.boss ? 5 : 2, mouth: 0.95, hook: true });
-    rodAndLine(fx - 172 * fs, fy + 34 * fs, 1); // line lands in the grin
+    rodAndLine(fx - 172 * fs, fy + 34 * fs, 1);
     drawGranny(c, 196, 356, 1.06, -0.13, 'fight');
     text(c, 'MY HAT!!', 186, 176, 38, '#ffffff');
     tensionMeter();
-    // fish HP pill, clear of the meter
     pill(c, 936, 600, 326, 46, 'rgba(38,50,74,.88)');
     text(c, `${f.sp.name}  ${Math.max(0, Math.ceil(f.hp))} HP`, 1099, 624, 22, '#ffe14d');
   } else {
@@ -226,7 +323,6 @@ function scenePond(fightPose) {
       ellipse(c, G.bobber.x, G.bobber.y + dip, 15, 15, '#ff4757');
       ellipse(c, G.bobber.x, G.bobber.y + dip - 6, 15, 8, '#ffffff');
       if (bite) text(c, '!!', G.bobber.x, G.bobber.y - 56, 52, '#ffe14d');
-      // shadows of hat-wearing fish circling the bobber
       for (let i = 0; i < 3; i++) {
         const a = G.t * 0.9 + i * 2.1;
         c.save(); c.globalAlpha = 0.4;
@@ -261,7 +357,6 @@ function sceneCatch() {
   text(c, sp.name, 710, 478, 38, INK);
   text(c, `wearing YOUR ${sp.hat || 'whole hat stack'}  ·  +${gain} coins  ·  combo x${G.combo}`,
     710, 522, 25, '#5a6a86', 'center', 700);
-  // hat rack filling up: 23 of 72 hats back home
   text(c, `HAT RACK ${G.hats}/72`, 710, 550, 24, INK);
   for (let i = 0; i < 24; i++) {
     if (i < G.hats) drawHat(c, i, 398 + i * 27, 590, 0.34, Math.sin(i * 2.7) * 0.14);
@@ -273,7 +368,6 @@ function sceneCatch() {
 function sceneShop() {
   drawPond(c, G.t, G.mode);
   drawGranny(c, 150, 392, 0.95, 0.04, 'happy');
-  // market stall with a bonnet awning
   c.fillStyle = '#8a5a2b'; rr(c, 330, 300, 16, 300, 6); c.fill();
   c.lineWidth = 4; c.strokeStyle = INK; c.stroke();
   rr(c, 1034, 300, 16, 300, 6); c.fill(); c.stroke();
@@ -288,10 +382,12 @@ function sceneShop() {
   SHOP.forEach((it, i) => {
     const y = 392 + i * 34;
     if (i === G.shopSel) { pill(c, 362, y - 16, 656, 32, '#ffe14d'); }
-    text(c, it.name, 384, y, 22, INK, 'left', 800);
+    const owned = G.owned.includes(i);
+    text(c, it.name + (owned && it.price > 0 ? ' ✓' : ''), 384, y, 22, INK, 'left', 800);
     text(c, it.note, 648, y, 16, '#5a6a86', 'left', 600);
-    text(c, it.price ? `${it.price}c` : 'owned', 1012, y, 23, '#b5651d', 'right', 900);
+    text(c, owned && it.price > 0 ? 'owned' : (it.price ? `${it.price}c` : 'free'), 1012, y, 23, '#b5651d', 'right', 900);
   });
+  if (G.msg) text(c, G.msg, 690, 660, 22, '#2ed573');
   text(c, 'UP/DOWN choose · ENTER buy · S back to the pond', 690, 692, 21, '#ffffff');
   hud();
 }
@@ -347,10 +443,9 @@ function sceneTitle() {
   text(c, 'THE FISH STEAL YOUR HATS!', W / 2, 178, 42, '#ffffff');
   pill(c, 290, 616, 700, 52, '#ff4757');
   text(c, '120 DEPTHS · 72 SPECIES · 12 HAT BARONS · 8 MODES · 60 MEDALS', W / 2, 643, 25);
-  text(c, 'SPACE to start fishing', W / 2, 576, 30, '#ffffff');
+  text(c, 'SPACE to start fishing  (progress saves automatically)', W / 2, 576, 26, '#ffffff');
 }
 
-// ---------- deterministic screenshot scenes ----------
 function setupShot(name) {
   G.t = 2.4; G.bannerT = 2.2;
   if (name === 'fight') {
