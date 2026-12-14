@@ -1,33 +1,22 @@
-"""Equal-weight core + dip sleeve bot for the tokenized-stock 24-hour race.
+"""High-beta overweight core + selective dip sleeve bot for the tokenized-stock 24-hour race.
 
 Strategy in one paragraph
 -------------------------
-The dev window shows minute-by-minute prices are mostly noise around a slow
-upward drift: fast trend and breakout rules churned themselves to death in
-backtests (every one lost money after the ~42 bps round-trip cost), while
-simply holding the four assets made money. So this bot does the boring thing
-on purpose and spends its trading budget where it is cheapest:
+Minute bars are mostly noise around a slow upward drift. Fast timing rules
+lose money after ~42 bps round-trip costs. This bot stays invested in a
+high-beta overweight core (NVDAX/TSLAX ~32.5% each, QQQX/SPYX ~12.5% each)
+to ride the drift, rebalances infrequently to keep fee drag low, and uses a
+small selective dip sleeve only on deeper pullbacks inside uptrends.
 
-1. CORE. Buy all four assets to equal weight in two tranches (12.5% of equity
-   each at the first bar, another 12.5% each from bar 60), leaving a 10%
-   cash reserve. The core is the profit engine: it stays invested and rides
-   the drift instead of trying to time it.
-2. REBALANCE. Every 90 bars, trim any holding that has drifted more than
-   0.4 percentage points of equity away from its 22.5% target and buy the
-   laggards back -- sells first, buys on the next batch, because a reply's
-   sells never fund its buys. If nothing is out of band, a small highest-
-   to-lowest trim keeps the book balanced and the trade count up.
-3. DIP SLEEVE. With the cash reserve, buy $15 of QQQX/SPYX/TSLAX that has
-   fallen at least 50 bps from its trailing 60-bar high while still sitting
-   above its trailing 120-bar mean (a pullback inside an uptrend). NVDAX is
-   excluded from new dip entries — its 1-minute noise produced the worst
-   sleeve PnL in the dev window. Exit at +100 bps, -100 bps, or after 180
-   bars. Small size keeps the sleeve's fee drag tiny while it supplies most
-   of the trades the guardrail counts.
+1. CORE. Buy in two tranches (first bar and from bar 60) to the target
+   weights, leaving ~10% cash. High-beta assets get larger allocation.
+2. REBALANCE. Every 180 bars, only trim/buy when a holding drifts more than
+   0.60 pp of equity from target and the leg is ≥ $8. No aggressive micro-trim.
+3. DIP SLEEVE. Buy $12 of any symbol that has fallen ≥70 bps from its 60-bar
+   high while still above its 120-bar mean. Exit at +120 bps, -100 bps, or
+   after 180 bars. Smaller size + stricter entry keeps fee drag minimal.
 
-Everything is integer arithmetic on the bar closes the harness sends, in a
-fixed symbol order, with no clock, no randomness and no network, so two runs
-produce identical action logs.
+All integer arithmetic, fixed symbol order, no randomness/clock/network.
 """
 
 import os
@@ -37,55 +26,56 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "ven
 import makefun_bars
 
 # ---------------------------------------------------------------- constants
-SYMBOLS = ["NVDAX", "QQQX", "SPYX", "TSLAX"]  # fixed order: never iterate a set
+SYMBOLS = ["NVDAX", "QQQX", "SPYX", "TSLAX"]
 SLIPPAGE_BPS = 100
 
-USDC = 1_000_000            # micro-USDC per USDC
+USDC = 1_000_000
 DOLLAR = USDC
 
-# Core: two tranches of 1/8 of equity per asset -> 1/4 each, 90% invested.
-TRANCHE_FRACTION = 8        # 1/8 of equity per asset per tranche
-TRANCHE2_BAR = 60           # second tranche starts at this batch seq
-CORE_TARGET_BPS = 2250      # 22.5% of equity per asset
+# High-beta overweight targets (bps of equity). Sum ≈ 9000 (90% invested).
+CORE_TARGET_BPS = {
+    "NVDAX": 3250,   # 32.5%
+    "TSLAX": 3250,   # 32.5%
+    "QQQX": 1250,    # 12.5%
+    "SPYX": 1250,    # 12.5%
+}
+TRANCHE_FRACTION = 8         # rough size for first tranche building
+TRANCHE2_BAR = 60
 
-# Rebalance clock.
-REBALANCE_EVERY = 90        # bars between rebalance checks
-REBALANCE_DEADBAND_BPS = 40  # 0.40 pp of equity away from target before acting
-MIN_TRADE = 5 * DOLLAR      # smallest rebalance leg
-MICRO_TRIM = 12 * DOLLAR    # fallback highest-to-lowest trim (was $8)
+# Rebalance: less frequent, wider deadband to cut fees.
+REBALANCE_EVERY = 180
+REBALANCE_DEADBAND_BPS = 60  # 0.60 pp
+MIN_TRADE = 8 * DOLLAR
+MICRO_TRIM = 25 * DOLLAR     # only when gap is large
 LAST_REBALANCE_BAR = 1380
 
-# Dip sleeve.
-DIP_SIZE = 15 * DOLLAR      # was $20 — smaller to cut fee drag
-DIP_RESERVE = 5 * DOLLAR    # cash kept back above the dip size
-DIP_DROP_BPS = 50           # fall from trailing 60-bar high
-DIP_TREND_BARS = 120        # close must be above this long mean
+# Dip sleeve: smaller + stricter.
+DIP_SIZE = 12 * DOLLAR
+DIP_RESERVE = 5 * DOLLAR
+DIP_DROP_BPS = 70
+DIP_TREND_BARS = 120
 DIP_HIGH_BARS = 60
-DIP_TAKE_BPS = 100
-DIP_STOP_BPS = 100          # was 80 — wider stop reduces noise exits
-DIP_MAX_HOLD = 180          # bars
+DIP_TAKE_BPS = 120
+DIP_STOP_BPS = 100
+DIP_MAX_HOLD = 180
 LAST_DIP_BAR = 1320
 LAST_EXIT_BAR = 1420
-# NVDAX sleeve was net negative in the dev window; do not open new dips on it.
-DIP_SKIP = {"NVDAX"}
+DIP_SKIP = set()             # allow all; stricter filter handles noise
 
 
 class Book:
-    """Per-run memory: close history, tranche progress, sleeve entries."""
-
     def __init__(self):
-        self.history = {s: [] for s in SYMBOLS}   # closes, oldest first
-        self.tranche1 = set()                     # symbols bought in tranche 1
-        self.tranche2 = set()                     # symbols bought in tranche 2
-        self.sleeve = {}                          # symbol -> (entry_close, entry_seq, size)
-        self.staged_buys = None                   # {symbol: quote_units} for next batch
+        self.history = {s: [] for s in SYMBOLS}
+        self.tranche1 = set()
+        self.tranche2 = set()
+        self.sleeve = {}
+        self.staged_buys = None
 
 
 BOOK = Book()
 
 
 def qty_for_value(state, symbol, quote_units):
-    """Raw token qty worth about quote_units at the symbol's latest close."""
     price = state.close(symbol)
     if price is None or price <= 0:
         return 0
@@ -97,7 +87,6 @@ def qty_for_value(state, symbol, quote_units):
 
 
 def buy_order(state, symbol, quote_units, cash_left):
-    """A buy order dict, or None if it would be too small / unaffordable."""
     amount = min(int(quote_units), int(cash_left))
     room = state.weight_room(symbol)
     if room < amount:
@@ -109,7 +98,6 @@ def buy_order(state, symbol, quote_units, cash_left):
 
 
 def sell_order(state, symbol, quote_units):
-    """A sell order for about quote_units worth, or None if nothing to sell."""
     holding = state.positions.get(symbol)
     if holding is None or holding.qty <= 0:
         return None
@@ -122,7 +110,6 @@ def sell_order(state, symbol, quote_units):
             return None
         if qty > holding.qty:
             qty = holding.qty
-    # A sell must be worth at least $1 unless it empties the position.
     if qty < holding.qty and state.value(symbol, qty) < DOLLAR:
         return None
     return {"side": "sell", "symbol": symbol,
@@ -144,7 +131,6 @@ def on_batch(state, batch):
             cash_left -= int(order["notional_quote_units"])
         orders.append(order)
 
-    # Remember every close we are sent, capped at the longest lookback.
     for symbol in SYMBOLS:
         close = state.close(symbol)
         if close is not None:
@@ -153,8 +139,6 @@ def on_batch(state, batch):
             if len(hist) > DIP_TREND_BARS:
                 del hist[0]
 
-    # Staged buys from the previous batch's rebalance sells land first:
-    # sells never fund buys in the same reply, so they wait one batch.
     if BOOK.staged_buys:
         staged = BOOK.staged_buys
         BOOK.staged_buys = None
@@ -163,25 +147,25 @@ def on_batch(state, batch):
                 add(buy_order(state, symbol, staged[symbol], cash_left))
         return orders
 
-    # --- core, tranche 1: first bar each symbol is seen ------------------
+    # Tranche 1: first sighting
     if len(BOOK.tranche1) < len(SYMBOLS):
         for symbol in SYMBOLS:
             if symbol in BOOK.tranche1 or symbol not in bars_here:
                 continue
-            order = buy_order(state, symbol, state.equity // TRANCHE_FRACTION,
-                              cash_left)
+            target_amt = state.equity * CORE_TARGET_BPS[symbol] // 10000 // 2
+            order = buy_order(state, symbol, max(target_amt, state.equity // TRANCHE_FRACTION), cash_left)
             if order is not None:
                 BOOK.tranche1.add(symbol)
                 add(order)
         return orders
 
-    # --- core, tranche 2: top the core up to 25% each from bar 60 --------
+    # Tranche 2
     if len(BOOK.tranche2) < len(SYMBOLS) and state.seq >= TRANCHE2_BAR:
         for symbol in SYMBOLS:
             if symbol in BOOK.tranche2 or symbol not in bars_here:
                 continue
-            order = buy_order(state, symbol, state.equity // TRANCHE_FRACTION,
-                              cash_left)
+            target_amt = state.equity * CORE_TARGET_BPS[symbol] // 10000 // 2
+            order = buy_order(state, symbol, max(target_amt, state.equity // TRANCHE_FRACTION), cash_left)
             if order is not None:
                 BOOK.tranche2.add(symbol)
                 add(order)
@@ -189,7 +173,7 @@ def on_batch(state, batch):
     if len(BOOK.tranche2) < len(SYMBOLS):
         return orders
 
-    # --- dip sleeve: exit first, then enter ------------------------------
+    # Dip exits
     if state.seq < LAST_EXIT_BAR:
         for symbol in SYMBOLS:
             entry = BOOK.sleeve.get(symbol)
@@ -199,7 +183,6 @@ def on_batch(state, batch):
             close = state.close(symbol)
             if close is None or symbol not in state.positions:
                 continue
-            # Integer comparisons: close vs entry * (1 +/- bps).
             take = close * 10000 >= entry_close * (10000 + DIP_TAKE_BPS)
             stop = close * 10000 <= entry_close * (10000 - DIP_STOP_BPS)
             stale = state.seq - entry_seq >= DIP_MAX_HOLD
@@ -207,6 +190,7 @@ def on_batch(state, batch):
                 add(sell_order(state, symbol, size))
                 del BOOK.sleeve[symbol]
 
+    # Dip entries
     if state.seq < LAST_DIP_BAR:
         for symbol in SYMBOLS:
             if symbol in DIP_SKIP:
@@ -221,7 +205,6 @@ def on_batch(state, batch):
             close = hist[-1]
             high = max(hist[-DIP_HIGH_BARS:])
             mean = sum(hist) // len(hist)
-            # Down 50+ bps from the 60-bar high, still above the 120-bar mean.
             dipped = close * 10000 < high * (10000 - DIP_DROP_BPS)
             if dipped and close > mean:
                 order = buy_order(state, symbol, DIP_SIZE, cash_left)
@@ -231,22 +214,24 @@ def on_batch(state, batch):
     if orders:
         return orders
 
-    # --- rebalance clock ---------------------------------------------------
-    if state.seq < 90 or state.seq % REBALANCE_EVERY != 0:
+    # Rebalance
+    if state.seq < 180 or state.seq % REBALANCE_EVERY != 0:
         return orders
     if state.seq >= LAST_REBALANCE_BAR:
         return orders
-    target = state.equity * CORE_TARGET_BPS // 10000
-    deadband = state.equity * REBALANCE_DEADBAND_BPS // 10000
+
     sells = {}
     buys = {}
     for symbol in SYMBOLS:
         holding = state.positions.get(symbol)
         value = state.value(symbol, holding.qty) if holding else 0
+        target = state.equity * CORE_TARGET_BPS[symbol] // 10000
+        deadband = state.equity * REBALANCE_DEADBAND_BPS // 10000
         if value - target > deadband and value - target >= MIN_TRADE:
             sells[symbol] = value - target
         elif target - value > deadband and target - value >= MIN_TRADE:
             buys[symbol] = target - value
+
     if sells:
         for symbol in SYMBOLS:
             if symbol in sells:
@@ -259,8 +244,8 @@ def on_batch(state, batch):
             if symbol in buys and symbol in bars_here:
                 add(buy_order(state, symbol, buys[symbol], cash_left))
         return orders
-    # Nothing out of band: trim from the fattest holding to the thinnest
-    # only when the gap is large enough to justify the fee.
+
+    # Fallback trim only on large gaps
     values = {}
     for symbol in SYMBOLS:
         holding = state.positions.get(symbol)
