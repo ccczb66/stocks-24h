@@ -1,28 +1,23 @@
-# Strategy (v2 — improved)
+# Strategy (v3 — further improved)
 
-## Changes from original
+## Changes from v2
 
-The original equal-weight core + frequent rebalance + loose dip worked on the
-dev window (+$1.82) but suffered from fee drag (2× fees → negative). Live
-race winners concentrated on NVDAX + TSLAX. This version:
+Live race winners concentrated even more on NVDAX + TSLAX and held longer. v2 still had some fee sensitivity. This version:
 
-- **Overweights high-beta** (NVDAX/TSLAX ≈32.5% each, QQQX/SPYX ≈12.5% each).
-- **Rebalances half as often** (every 180 bars) with a wider deadband (0.60 pp)
-  and higher min leg ($8) to cut unnecessary fees.
-- **Stricter dip filter** (70 bps drop vs 50) and slightly smaller size ($12)
-  so the sleeve stays opportunistic rather than churny. NVDAX is re-allowed
-  because the stricter entry reduces noise trades.
+- **Heavier high-beta overweight** (NVDAX/TSLAX 40% each, QQQX/SPYX 5% each) to better match winner concentration.
+- **Rebalances less often** (every 240 bars) with a wider deadband (0.80 pp) and higher min leg ($10) to further cut fee drag.
+- **Stricter high-beta-only dip** (100 bps drop, $8 size, only NVDAX/TSLAX, tighter exits) so the sleeve stays rare and opportunistic.
 
-Core still rides the drift; timing is used only where the cost is tiny.
+Core rides the drift more aggressively; timing is used even more sparingly.
 
 ## Parameters
 
 | Parameter | Value |
 |---|---|
-| Core targets | NVDAX 32.5%, TSLAX 32.5%, QQQX 12.5%, SPYX 12.5% |
-| Rebalance clock / deadband / min leg | 180 bars / 0.60 pp / $8 |
-| Dip: size / drop / trend | $12 / −70 bps vs 60-bar high / close > 120-bar mean |
-| Dip exits | +120 bps / −100 bps / 180 bars |
+| Core targets | NVDAX 40%, TSLAX 40%, QQQX 5%, SPYX 5% |
+| Rebalance clock / deadband / min leg | 240 bars / 0.80 pp / $10 |
+| Dip: size / drop / trend | $8 / −100 bps vs 60-bar high / close > 120-bar mean (high-beta only) |
+| Dip exits | +150 bps / −80 bps / 120 bars |
 | Max slippage | 100 bps |
 
 Determinism, safety checks, and integer arithmetic are unchanged.
