@@ -15,14 +15,15 @@ on purpose and spends its trading budget where it is cheapest:
 2. REBALANCE. Every 90 bars, trim any holding that has drifted more than
    0.4 percentage points of equity away from its 22.5% target and buy the
    laggards back -- sells first, buys on the next batch, because a reply's
-   sells never fund its buys. If nothing is out of band, a small $8
-   highest-to-lowest trim keeps the book balanced and the trade count up.
-3. DIP SLEEVE. With the cash reserve, buy $20 of an asset that has fallen
-   at least 50 bps from its trailing 60-bar high while still sitting above
-   its trailing 120-bar mean (a pullback inside an uptrend, not a falling
-   knife). Exit at +100 bps, -80 bps, or after 180 bars, whichever comes
-   first. Small size keeps the sleeve's fee drag tiny while it supplies
-   most of the trades the guardrail counts.
+   sells never fund its buys. If nothing is out of band, a small highest-
+   to-lowest trim keeps the book balanced and the trade count up.
+3. DIP SLEEVE. With the cash reserve, buy $15 of QQQX/SPYX/TSLAX that has
+   fallen at least 50 bps from its trailing 60-bar high while still sitting
+   above its trailing 120-bar mean (a pullback inside an uptrend). NVDAX is
+   excluded from new dip entries — its 1-minute noise produced the worst
+   sleeve PnL in the dev window. Exit at +100 bps, -100 bps, or after 180
+   bars. Small size keeps the sleeve's fee drag tiny while it supplies most
+   of the trades the guardrail counts.
 
 Everything is integer arithmetic on the bar closes the harness sends, in a
 fixed symbol order, with no clock, no randomness and no network, so two runs
@@ -51,20 +52,22 @@ CORE_TARGET_BPS = 2250      # 22.5% of equity per asset
 REBALANCE_EVERY = 90        # bars between rebalance checks
 REBALANCE_DEADBAND_BPS = 40  # 0.40 pp of equity away from target before acting
 MIN_TRADE = 5 * DOLLAR      # smallest rebalance leg
-MICRO_TRIM = 8 * DOLLAR     # fallback highest-to-lowest trim
+MICRO_TRIM = 12 * DOLLAR    # fallback highest-to-lowest trim (was $8)
 LAST_REBALANCE_BAR = 1380
 
 # Dip sleeve.
-DIP_SIZE = 20 * DOLLAR
+DIP_SIZE = 15 * DOLLAR      # was $20 — smaller to cut fee drag
 DIP_RESERVE = 5 * DOLLAR    # cash kept back above the dip size
 DIP_DROP_BPS = 50           # fall from trailing 60-bar high
 DIP_TREND_BARS = 120        # close must be above this long mean
 DIP_HIGH_BARS = 60
 DIP_TAKE_BPS = 100
-DIP_STOP_BPS = 80
+DIP_STOP_BPS = 100          # was 80 — wider stop reduces noise exits
 DIP_MAX_HOLD = 180          # bars
 LAST_DIP_BAR = 1320
 LAST_EXIT_BAR = 1420
+# NVDAX sleeve was net negative in the dev window; do not open new dips on it.
+DIP_SKIP = {"NVDAX"}
 
 
 class Book:
@@ -206,6 +209,8 @@ def on_batch(state, batch):
 
     if state.seq < LAST_DIP_BAR:
         for symbol in SYMBOLS:
+            if symbol in DIP_SKIP:
+                continue
             if symbol in BOOK.sleeve or symbol not in bars_here:
                 continue
             hist = BOOK.history[symbol]
@@ -254,7 +259,8 @@ def on_batch(state, batch):
             if symbol in buys and symbol in bars_here:
                 add(buy_order(state, symbol, buys[symbol], cash_left))
         return orders
-    # Nothing out of band: trim $8 from the fattest holding to the thinnest.
+    # Nothing out of band: trim from the fattest holding to the thinnest
+    # only when the gap is large enough to justify the fee.
     values = {}
     for symbol in SYMBOLS:
         holding = state.positions.get(symbol)
