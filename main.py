@@ -1,22 +1,22 @@
 """High-beta overweight core + selective dip sleeve bot for the tokenized-stock 24-hour race.
 
-Strategy (v4 — improved)
--------------------------
+Strategy (v5 — further fee-optimized)
+-------------------------------------
 Minute bars are mostly noise around a slow upward drift. Fast timing rules
 lose money after ~42 bps round-trip costs. This bot stays invested in a
 heavy high-beta overweight core (NVDAX/TSLAX ~45% each) to ride the drift
-like race winners, rebalances very infrequently to keep fee drag low, and
-uses a tiny selective dip sleeve only on deeper pullbacks of TSLAX inside
+like race winners, rebalances extremely infrequently to keep fee drag minimal,
+and uses a tiny selective dip sleeve only on deeper pullbacks of TSLAX inside
 uptrends. Simple 120-bar momentum tilt boosts the better high-beta name
 on rebalance.
 
 1. CORE. Buy in two tranches (first bar and from bar 60) to the target
    weights, leaving ~10% cash. High-beta assets get larger allocation.
-2. REBALANCE. Every 360 bars, only trim/buy when a holding drifts more than
-   1.00 pp of equity from (momentum-adjusted) target and the leg is ≥ $10.
-3. DIP SLEEVE. Buy $5 of TSLAX only that has fallen ≥120 bps from its 60-bar
-   high while still above its 120-bar mean. Exit at +180 bps, -60 bps, or
-   after 180 bars. Very rare and opportunistic.
+2. REBALANCE. Every 480 bars, only trim/buy when a holding drifts more than
+   1.50 pp of equity from (momentum-adjusted) target and the leg is ≥ $15.
+3. DIP SLEEVE. Buy $3 of TSLAX only that has fallen ≥150 bps from its 60-bar
+   high while still above its 120-bar mean. Exit at +200 bps, -50 bps, or
+   after 240 bars. Extremely rare and opportunistic.
 
 All integer arithmetic, fixed symbol order, no randomness/clock/network.
 """
@@ -44,24 +44,25 @@ CORE_TARGET_BPS = {
 TRANCHE_FRACTION = 8         # rough size for first tranche building
 TRANCHE2_BAR = 60
 
-# Rebalance: rarer, wider deadband to cut fees further.
-REBALANCE_EVERY = 360
-REBALANCE_DEADBAND_BPS = 100  # 1.00 pp
-MIN_TRADE = 10 * DOLLAR
-MICRO_TRIM = 40 * DOLLAR     # only when gap is large
+# Rebalance: even rarer, wider deadband to cut fees further.
+REBALANCE_EVERY = 480
+REBALANCE_DEADBAND_BPS = 150  # 1.50 pp
+MIN_TRADE = 15 * DOLLAR
+MICRO_TRIM = 50 * DOLLAR     # only when gap is very large
 LAST_REBALANCE_BAR = 1380
 MOMENTUM_BARS = 120
 MOMENTUM_TILT_BPS = 500      # ±5% tilt toward better 120-bar performer
+MOMENTUM_EDGE_BPS = 30       # require clearer edge before tilting
 
 # Dip sleeve: even smaller + stricter, TSLAX only.
-DIP_SIZE = 5 * DOLLAR
+DIP_SIZE = 3 * DOLLAR
 DIP_RESERVE = 5 * DOLLAR
-DIP_DROP_BPS = 120
+DIP_DROP_BPS = 150
 DIP_TREND_BARS = 120
 DIP_HIGH_BARS = 60
-DIP_TAKE_BPS = 180
-DIP_STOP_BPS = 60
-DIP_MAX_HOLD = 180
+DIP_TAKE_BPS = 200
+DIP_STOP_BPS = 50
+DIP_MAX_HOLD = 240
 LAST_DIP_BAR = 1320
 LAST_EXIT_BAR = 1420
 DIP_ALLOWED = {"TSLAX"}  # high-beta only, prefer the better performer historically
@@ -132,10 +133,10 @@ def adjusted_targets(state):
     targets = dict(CORE_TARGET_BPS)
     nvda_ret = momentum_return("NVDAX")
     tsla_ret = momentum_return("TSLAX")
-    if nvda_ret > tsla_ret + 20:  # clear edge
+    if nvda_ret > tsla_ret + MOMENTUM_EDGE_BPS:  # clearer edge
         targets["NVDAX"] += MOMENTUM_TILT_BPS
         targets["TSLAX"] -= MOMENTUM_TILT_BPS
-    elif tsla_ret > nvda_ret + 20:
+    elif tsla_ret > nvda_ret + MOMENTUM_EDGE_BPS:
         targets["TSLAX"] += MOMENTUM_TILT_BPS
         targets["NVDAX"] -= MOMENTUM_TILT_BPS
     return targets
