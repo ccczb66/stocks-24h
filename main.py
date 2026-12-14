@@ -4,17 +4,18 @@ Strategy in one paragraph
 -------------------------
 Minute bars are mostly noise around a slow upward drift. Fast timing rules
 lose money after ~42 bps round-trip costs. This bot stays invested in a
-high-beta overweight core (NVDAX/TSLAX ~32.5% each, QQQX/SPYX ~12.5% each)
-to ride the drift, rebalances infrequently to keep fee drag low, and uses a
-small selective dip sleeve only on deeper pullbacks inside uptrends.
+heavy high-beta overweight core (NVDAX/TSLAX ~40% each, QQQX/SPYX ~10% each)
+to ride the drift more aggressively like race winners, rebalances infrequently
+to keep fee drag low, and uses a small selective dip sleeve only on deeper
+pullbacks inside uptrends on high-beta names only.
 
 1. CORE. Buy in two tranches (first bar and from bar 60) to the target
    weights, leaving ~10% cash. High-beta assets get larger allocation.
-2. REBALANCE. Every 180 bars, only trim/buy when a holding drifts more than
-   0.60 pp of equity from target and the leg is ≥ $8. No aggressive micro-trim.
-3. DIP SLEEVE. Buy $12 of any symbol that has fallen ≥70 bps from its 60-bar
-   high while still above its 120-bar mean. Exit at +120 bps, -100 bps, or
-   after 180 bars. Smaller size + stricter entry keeps fee drag minimal.
+2. REBALANCE. Every 240 bars, only trim/buy when a holding drifts more than
+   0.80 pp of equity from target and the leg is ≥ $10. No aggressive micro-trim.
+3. DIP SLEEVE. Buy $8 of NVDAX/TSLAX only that has fallen ≥100 bps from its 60-bar
+   high while still above its 120-bar mean. Exit at +150 bps, -80 bps, or
+   after 120 bars. Stricter + smaller size keeps fee drag minimal.
 
 All integer arithmetic, fixed symbol order, no randomness/clock/network.
 """
@@ -32,35 +33,35 @@ SLIPPAGE_BPS = 100
 USDC = 1_000_000
 DOLLAR = USDC
 
-# High-beta overweight targets (bps of equity). Sum ≈ 9000 (90% invested).
+# Heavy high-beta overweight targets (bps of equity). Sum ≈ 9000 (90% invested).
 CORE_TARGET_BPS = {
-    "NVDAX": 3250,   # 32.5%
-    "TSLAX": 3250,   # 32.5%
-    "QQQX": 1250,    # 12.5%
-    "SPYX": 1250,    # 12.5%
+    "NVDAX": 4000,   # 40%
+    "TSLAX": 4000,   # 40%
+    "QQQX": 500,     # 5%
+    "SPYX": 500,     # 5%
 }
 TRANCHE_FRACTION = 8         # rough size for first tranche building
 TRANCHE2_BAR = 60
 
-# Rebalance: less frequent, wider deadband to cut fees.
-REBALANCE_EVERY = 180
-REBALANCE_DEADBAND_BPS = 60  # 0.60 pp
-MIN_TRADE = 8 * DOLLAR
-MICRO_TRIM = 25 * DOLLAR     # only when gap is large
+# Rebalance: even less frequent, wider deadband to cut fees further.
+REBALANCE_EVERY = 240
+REBALANCE_DEADBAND_BPS = 80  # 0.80 pp
+MIN_TRADE = 10 * DOLLAR
+MICRO_TRIM = 30 * DOLLAR     # only when gap is large
 LAST_REBALANCE_BAR = 1380
 
-# Dip sleeve: smaller + stricter.
-DIP_SIZE = 12 * DOLLAR
+# Dip sleeve: even smaller + stricter, high-beta only.
+DIP_SIZE = 8 * DOLLAR
 DIP_RESERVE = 5 * DOLLAR
-DIP_DROP_BPS = 70
+DIP_DROP_BPS = 100
 DIP_TREND_BARS = 120
 DIP_HIGH_BARS = 60
-DIP_TAKE_BPS = 120
-DIP_STOP_BPS = 100
-DIP_MAX_HOLD = 180
+DIP_TAKE_BPS = 150
+DIP_STOP_BPS = 80
+DIP_MAX_HOLD = 120
 LAST_DIP_BAR = 1320
 LAST_EXIT_BAR = 1420
-DIP_SKIP = set()             # allow all; stricter filter handles noise
+DIP_SKIP = {"QQQX", "SPYX"}  # high-beta only; noise is higher on others
 
 
 class Book:
