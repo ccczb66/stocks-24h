@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tidebreak Command — 132 Missions · 64 Enemy Types · 12 Bosses · 6 Modes · 44 Medals</title>
+<link rel="stylesheet" href="src/style.css">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div id="brand">
+      <div id="logo">≋</div>
+      <div>
+        <h1>TIDEBREAK <span>COMMAND</span></h1>
+        <p id="tagline">The battlefield floods one row every turn — win the high ground before the water takes the map.</p>
+      </div>
+    </div>
+    <div id="scale-strip" aria-label="Game scale">
+      <div class="scale"><b>132</b><i>missions</i></div>
+      <div class="scale"><b>64</b><i>enemy types</i></div>
+      <div class="scale"><b>12</b><i>bosses</i></div>
+      <div class="scale"><b>6</b><i>modes</i></div>
+      <div class="scale"><b>44</b><i>medals</i></div>
+    </div>
+    <div id="score-box">
+      <div class="score-line"><span>Mission</span><b id="hud-mission">33 / 132</b></div>
+      <div class="score-line"><span>Score</span><b id="hud-score">12,450</b></div>
+      <div class="score-line"><span>Medals</span><b id="hud-medals">★ 13 / 44</b></div>
+    </div>
+  </header>
+
+  <main id="stage">
+    <section id="board-wrap">
+      <canvas id="board" width="864" height="648"></canvas>
+      <div id="phase-banner" class="hidden"></div>
+      <div id="toast" class="hidden"></div>
+      <div id="overlay" class="hidden"></div>
+    </section>
+
+    <aside id="panel">
+      <div id="objective-card" class="card">
+        <div class="card-head"><span id="obj-chapter">Chapter III — The Sunken Court</span><span id="obj-turn">Turn 4</span></div>
+        <h2 id="obj-title">Mission 33 · Finale — Admiral Vesskar</h2>
+        <p id="obj-text">Defeat <b>Admiral Vesskar, the Drowned Bell</b>. The tide rises every turn.</p>
+        <div id="progress-row">
+          <span id="enemies-left">Enemies 7 / 11</span>
+          <div id="progress-track"><div id="progress-fill"></div></div>
+          <span id="heroes-left">Heroes 6 / 6</span>
+        </div>
+      </div>
+
+      <div id="tide-card" class="card tide">
+        <div class="card-head"><span>🌊 TIDE FORECAST</span><span id="tide-level">Waterline 2 → 3</span></div>
+        <p id="tide-text"><b>Next turn the striped rows flood.</b> Units caught in the water take 5 damage and are washed to dry ground.</p>
+        <div id="tide-pips"></div>
+      </div>
+
+      <div id="turn-order-card" class="card">
+        <div class="card-head"><span>TURN ORDER</span><span id="phase-label">Your phase</span></div>
+        <div id="turn-order"></div>
+      </div>
+
+      <div id="unit-card" class="card">
+        <div class="card-head"><span id="unit-name">Select a hero</span><span id="unit-class"></span></div>
+        <div id="unit-body">
+          <p class="hint">Blue tiles are moves, red tiles are attack range.
+          Stand allies beside a target to build a <b>chain combo</b> (+25% damage each).
+          Forest and hills give cover; high ground extends range.</p>
+        </div>
+        <div id="unit-actions"></div>
+      </div>
+
+      <div id="preview-card" class="card hidden">
+        <div class="card-head"><span>⚔ DAMAGE PREVIEW</span><span id="preview-chain"></span></div>
+        <div id="preview-body"></div>
+      </div>
+
+      <div id="controls">
+        <button id="btn-end" class="primary">End Turn ⏎</button>
+        <button id="btn-undo">↩ Undo move</button>
+        <button id="btn-menu">☰ Modes</button>
+        <button id="btn-sound">♪ Sound</button>
+      </div>
+
+      <div id="log-card" class="card">
+        <div class="card-head"><span>BATTLE LOG</span><span>why shots miss, in plain words</span></div>
+        <ul id="log"></ul>
+      </div>
+    </aside>
+  </main>
+
+  <footer id="footbar">
+    <span><b>Click</b> hero → blue tile to move → red enemy to attack</span>
+    <span><b>Tab</b> next hero</span>
+    <span><b>A</b> ability</span>
+    <span><b>Space</b> wait</span>
+    <span><b>Enter</b> end turn</span>
+    <span class="foot-right">Chain combos · flood forecast · cover &amp; high ground · boss telegraphs</span>
+  </footer>
+</div>
+
+<script src="src/rng.js"></script>
+<script src="src/data-units.js"></script>
+<script src="src/data-campaign.js"></script>
+<script src="src/board.js"></script>
+<script src="src/combat.js"></script>
+<script src="src/ai.js"></script>
+<script src="src/audio.js"></script>
+<script src="src/render.js"></script>
+<script src="src/ui.js"></script>
+<script src="src/main.js"></script>
+</body>
+</html>

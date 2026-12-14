@@ -1,0 +1,5 @@
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:#02060f;color:#d8ecff;font-family:Georgia,'Times New Roman',serif}
+#stage{display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px}
+#sea{width:min(1280px,98vw);height:auto;border:2px solid #1d4e6b;border-radius:10px;box-shadow:0 0 60px rgba(0,180,255,.25);background:#04101f}
+#hint{font-size:14px;letter-spacing:.04em;color:#8fc7e8}

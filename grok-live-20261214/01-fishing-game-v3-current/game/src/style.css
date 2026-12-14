@@ -1,0 +1,3 @@
+html,body{margin:0;background:#0b6ea8;font-family:Verdana,system-ui,sans-serif}
+#game{display:block;margin:0 auto;width:min(100vw,177.7vh);height:auto}
+#help{text-align:center;color:#eafcff;font-size:14px;padding:6px}
