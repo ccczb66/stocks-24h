@@ -2,13 +2,13 @@
 
 [![make.fun · stocks-race-24h-20261202-0400](https://make.fun/badge/stocks-race-24h-20261202-0400.svg)](https://make.fun/bounty/stocks-race-24h-20261202-0400?utm_source=github&utm_medium=readme&utm_campaign=stocks-race-24h-20261202-0400)
 
-**Improved high-beta overweight core + selective dip sleeve** for make.fun's tokenized stock 24-hour race.
+**Heavier high-beta overweight core + selective high-beta dip sleeve** for make.fun's tokenized stock 24-hour race.
 
-- Core: ~32.5% NVDAX, ~32.5% TSLAX, ~12.5% QQQX, ~12.5% SPYX (rides drift, concentrates on high-beta).
-- Rebalance every 180 bars with wider deadband (lower fee drag).
-- Dip sleeve: $12 on ≥70 bps pullbacks inside uptrends only.
+- Core: ~40% NVDAX, ~40% TSLAX, ~5% QQQX, ~5% SPYX (rides drift, concentrates harder on high-beta like race winners).
+- Rebalance every 240 bars with wider deadband (lower fee drag).
+- Dip sleeve: $8 on ≥100 bps pullbacks inside uptrends, high-beta only.
 
-Original dev-window grade was +$1.82 net. This version aims for better fee resilience and closer alignment with live race winners (who concentrated on NVDAX+TSLAX).
+Original dev-window grade was +$1.82 net. This v3 aims for better fee resilience and closer alignment with live race winners (who concentrated heavily on NVDAX+TSLAX and held).
 
 ## Run it
 
