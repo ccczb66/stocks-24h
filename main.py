@@ -1,17 +1,20 @@
 """Ultra-low-fee adaptive high-beta momentum hold for the tokenized-stock 24-hour race.
 
-Strategy (v8 — multi-horizon + adaptive allocation)
+Strategy (v9 — relative strength + market filter)
 -------------------------------------------------
 Minute bars are mostly noise around a slow upward drift. Any timing or
 rebalancing loses to ~42 bps round-trip costs. Race winners held full
 NVDAX+TSLAX to the end. This bot:
 
 1. Builds 120 bars of history after warmup.
-2. Scores NVDAX and TSLAX with multi-horizon returns (30/60/120 bars).
-3. Buys once with adaptive weights: stronger high-beta gets 55-75% based on
-   score gap; ~5-15% cash buffer. No further trades.
-4. Holds to the end. Zero rebalance, zero dip sleeve, minimal fees.
-5. If both scores negative, small SPYX allocation as defensive.
+2. Scores NVDAX and TSLAX with multi-horizon returns (30/60/120 bars),
+   adjusted relative to SPYX for true relative strength.
+3. Applies a simple market filter: if SPYX is significantly down, reduce
+   exposure or stay in cash.
+4. Buys once with adaptive weights: stronger high-beta gets 55-75% based on
+   score gap and relative strength; cash buffer 10-25%. No further trades.
+5. Holds to the end. Zero rebalance, zero dip sleeve, minimal fees.
+6. Defensive: prefer SPYX or cash if both high-beta underperform the market.
 
 All integer arithmetic, fixed symbol order, no randomness/clock/network.
 """
@@ -68,6 +71,11 @@ def score_symbol(symbol):
     return (r120 * 5 + r60 * 3 + r30 * 2) // 10
 
 
+def relative_score(symbol, benchmark="SPYX"):
+    """Relative strength vs benchmark."""
+    return score_symbol(symbol) - score_symbol(benchmark)
+
+
 def on_batch(state, batch):
     if state.warming_up:
         return []
@@ -94,32 +102,39 @@ def on_batch(state, batch):
     if BOOK.allocated or state.seq < ALLOC_BAR:
         return orders
 
-    # One-time adaptive allocation based on multi-horizon momentum
-    nvda_score = score_symbol("NVDAX")
-    tsla_score = score_symbol("TSLAX")
+    # One-time adaptive allocation based on multi-horizon relative momentum
+    nvda_rel = relative_score("NVDAX")
+    tsla_rel = relative_score("TSLAX")
     spy_score = score_symbol("SPYX")
+    qqq_rel = relative_score("QQQX")
 
-    if nvda_score >= tsla_score:
-        top, second = "NVDAX", "TSLAX"
-        top_s, second_s = nvda_score, tsla_score
+    # Market filter: if SPYX down hard, stay defensive
+    if spy_score < -100:
+        # Stay mostly cash or small SPYX
+        if spy_score > -200:
+            targets = {"SPYX": 3000}
+        else:
+            targets = {}
     else:
-        top, second = "TSLAX", "NVDAX"
-        top_s, second_s = tsla_score, nvda_score
+        # Choose top high-beta by relative strength
+        candidates = [("NVDAX", nvda_rel), ("TSLAX", tsla_rel), ("QQQX", qqq_rel)]
+        candidates.sort(key=lambda x: x[1], reverse=True)
+        top_sym, top_s = candidates[0]
+        second_sym, second_s = candidates[1]
 
-    gap = top_s - second_s
-    if top_s > 0:
-        if gap > 300:  # strong divergence
-            targets = {top: 7500, second: 2000}
-        elif gap > 100:
-            targets = {top: 6500, second: 3000}
+        gap = top_s - second_s
+        if top_s > 50:  # meaningful outperformance
+            if gap > 250:
+                targets = {top_sym: 7000, second_sym: 2000}
+            elif gap > 80:
+                targets = {top_sym: 6000, second_sym: 2500}
+            else:
+                targets = {top_sym: 5000, second_sym: 3500}
+        elif top_s > 0:
+            targets = {top_sym: 4500, second_sym: 3000}
         else:
-            targets = {top: 5500, second: 4000}
-    else:
-        # both negative: defensive small SPYX if better, else minimal
-        if spy_score > top_s and spy_score > -50:
-            targets = {"SPYX": 4000}
-        else:
-            targets = {}  # stay mostly cash
+            # underperform market: small SPYX or cash
+            targets = {"SPYX": 2500} if spy_score > 0 else {}
 
     for symbol, pct in targets.items():
         if symbol not in bars_here and symbol != "SPYX":
