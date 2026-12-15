@@ -4,13 +4,13 @@
 
 **Ultra-low-fee adaptive high-beta relative-strength momentum hold** for make.fun's tokenized stock 24-hour race.
 
-- After 120 bars, score NVDAX / TSLAX / QQQX with multi-horizon returns relative to SPYX.
+- After 120 bars, score NVDAX / TSLAX / QQQX with multi-horizon returns relative to SPYX, adjusted by a simple volatility proxy.
 - Market filter: reduce exposure when SPYX is weak.
-- Buy once with adaptive weights into the strongest relative performers (55–70% into the leader).
+- Prefer balanced hold of both high-beta (NVDAX + TSLAX) when both show positive risk-adjusted relative strength; otherwise adaptive weights into the strongest.
 - Hold to the end with zero further trades. Near-zero fee drag.
 - Defensive SPYX sleeve or cash if high-beta underperforms the market.
 
-Previous versions suffered from fee drag on rebalancing. v9 keeps the pure-hold approach while improving entry signal quality via relative strength and a simple market regime filter.
+Previous versions suffered from fee drag on rebalancing. v10 keeps the pure-hold approach while improving entry signal quality via risk-adjusted relative strength and a stronger preference for the dual high-beta hold pattern seen in race winners.
 
 ## Run it
 
