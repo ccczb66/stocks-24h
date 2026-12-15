@@ -1,22 +1,19 @@
-"""Ultra-low-fee adaptive high-beta momentum hold for the tokenized-stock 24-hour race.
+"""Ultra-low-fee adaptive high-beta momentum hold with limited dip sleeve for the tokenized-stock 24-hour race.
 
-Strategy (v11 — improved risk-adjusted relative strength + exposure scaling)
---------------------------------------------------------------------------
+Strategy (v12 — risk-adjusted relative strength + exposure scaling + opportunistic dip adds)
+------------------------------------------------------------------------------------------
 Minute bars are mostly noise around a slow upward drift. Any timing or
 rebalancing loses to ~42 bps round-trip costs. Race winners held full
 NVDAX+TSLAX to the end. This bot:
 
 1. Builds 120 bars of history after warmup.
 2. Scores symbols with multi-horizon returns (30/60/120), relative to SPYX.
-3. Applies a simple volatility adjustment (mean absolute 1-bar return over 60 bars)
-   so high-vol names are not over-weighted.
-4. One-shot adaptive allocation after 120 bars:
-   - Strong preference for holding both high-beta (NVDAX + TSLAX) when both
-     have positive relative strength (tilted by risk-adjusted score).
-   - Scale total exposure by the strength of the signal (confidence).
-   - Market filter softens exposure when SPYX is weak.
-5. Holds to the end. Zero rebalance, zero dip sleeve, minimal fees.
-6. Defensive: prefer SPYX or cash if high-beta underperform.
+3. Applies a simple volatility adjustment so high-vol names are not over-weighted.
+4. One-shot adaptive allocation after 120 bars (prefer dual high-beta hold when both positive).
+5. After allocation, monitors for significant dips in held positions and adds a small sleeve
+   using remaining cash (max 2 adds per symbol, only if relative signal still supportive).
+6. Holds to the end otherwise. Minimal fees.
+7. Defensive: prefer SPYX or cash if high-beta underperform.
 
 All integer arithmetic, fixed symbol order, no randomness/clock/network.
 """
@@ -35,14 +32,20 @@ USDC = 1_000_000
 DOLLAR = USDC
 
 HISTORY_BARS = 120
-ALLOC_BAR = 120          # after this many scored bars, allocate once
+ALLOC_BAR = 120
 VOL_WINDOW = 60
+DIP_THRESHOLD_BPS = 80          # buy more on 0.8% dip from recent high
+MAX_DIP_ADDS = 2                # per symbol
+DIP_ADD_PCT = 1500              # 15% of remaining equity max per add
 
 
 class Book:
     def __init__(self):
         self.history = {s: [] for s in SYMBOLS}
         self.allocated = False
+        self.entry_prices = {}
+        self.recent_highs = {}
+        self.dip_adds = {s: 0 for s in SYMBOLS}
 
 
 BOOK = Book()
@@ -80,13 +83,10 @@ def relative_score(symbol, benchmark="SPYX"):
 
 
 def vol_proxy(symbol, window=VOL_WINDOW):
-    """Simple volatility proxy: mean absolute 1-bar return (bps) over window.
-
-    Higher value = more volatile. Used to risk-adjust scores.
-    """
+    """Simple volatility proxy: mean absolute 1-bar return (bps) over window."""
     hist = BOOK.history.get(symbol, [])
     if len(hist) < window + 1:
-        return 80  # neutral default
+        return 80
     abs_rets = []
     for i in range(1, window + 1):
         prev = hist[-i - 1]
@@ -103,7 +103,6 @@ def risk_adjusted_relative(symbol):
     """Relative strength penalized by volatility."""
     rel = relative_score(symbol)
     vol = vol_proxy(symbol)
-    # Scale so higher vol reduces the effective score (integer)
     return rel * 100 // (vol + 20)
 
 
@@ -129,73 +128,93 @@ def on_batch(state, batch):
             hist.append(close)
             if len(hist) > HISTORY_BARS:
                 del hist[0]
+            # Track recent high for dip detection
+            if symbol not in BOOK.recent_highs or close > BOOK.recent_highs[symbol]:
+                BOOK.recent_highs[symbol] = close
 
-    if BOOK.allocated or state.seq < ALLOC_BAR:
+    if not BOOK.allocated and state.seq >= ALLOC_BAR:
+        # One-time adaptive allocation based on risk-adjusted relative momentum
+        nvda_ra = risk_adjusted_relative("NVDAX")
+        tsla_ra = risk_adjusted_relative("TSLAX")
+        qqq_ra = risk_adjusted_relative("QQQX")
+        spy_score = score_symbol("SPYX")
+
+        max_signal = max(nvda_ra, tsla_ra, qqq_ra, 0)
+        confidence = min(10000, max(4000, max_signal * 2))
+
+        if spy_score < -150:
+            targets = {"SPYX": min(2000, confidence // 5)} if spy_score > -250 else {}
+        else:
+            high_beta_pos = nvda_ra > 0 and tsla_ra > 0
+            if high_beta_pos:
+                total = nvda_ra + tsla_ra
+                if total > 0:
+                    base = confidence // 2
+                    nvda_share = base + (nvda_ra * (confidence // 10) // total)
+                    tsla_share = base + (tsla_ra * (confidence // 10) // total)
+                    nvda_share = min(7000, max(2500, nvda_share))
+                    tsla_share = min(7000, max(2500, tsla_share))
+                    total_share = nvda_share + tsla_share
+                    if total_share > confidence:
+                        scale = confidence * 10000 // total_share
+                        nvda_share = nvda_share * scale // 10000
+                        tsla_share = tsla_share * scale // 10000
+                    targets = {"NVDAX": nvda_share, "TSLAX": tsla_share}
+                else:
+                    targets = {"NVDAX": confidence // 2, "TSLAX": confidence // 2}
+            else:
+                candidates = [("NVDAX", nvda_ra), ("TSLAX", tsla_ra), ("QQQX", qqq_ra)]
+                candidates.sort(key=lambda x: x[1], reverse=True)
+                top_sym, top_s = candidates[0]
+                second_sym, second_s = candidates[1]
+                if top_s > 30:
+                    gap = top_s - second_s
+                    if gap > 80:
+                        targets = {top_sym: confidence * 65 // 100, second_sym: confidence * 20 // 100}
+                    else:
+                        targets = {top_sym: confidence * 55 // 100, second_sym: confidence * 30 // 100}
+                elif top_s > 0:
+                    targets = {top_sym: confidence * 40 // 100, second_sym: confidence * 25 // 100}
+                else:
+                    targets = {"SPYX": confidence * 30 // 100} if spy_score > -50 else {}
+
+        for symbol, pct in targets.items():
+            if symbol not in bars_here and symbol != "SPYX":
+                continue
+            target_amt = state.equity * pct // 10000
+            order = buy_order(state, symbol, target_amt, cash_left)
+            if order is not None:
+                add(order)
+                # Record entry for dip tracking
+                close = state.close(symbol)
+                if close:
+                    BOOK.entry_prices[symbol] = close
+                    BOOK.recent_highs[symbol] = close
+
+        BOOK.allocated = True
         return orders
 
-    # One-time adaptive allocation based on risk-adjusted relative momentum
-    nvda_ra = risk_adjusted_relative("NVDAX")
-    tsla_ra = risk_adjusted_relative("TSLAX")
-    qqq_ra = risk_adjusted_relative("QQQX")
-    spy_score = score_symbol("SPYX")
+    # After allocation: opportunistic dip adds on held high-beta
+    if BOOK.allocated and cash_left > DOLLAR * 5:
+        for symbol in HIGH_BETA:
+            if symbol not in bars_here or BOOK.dip_adds[symbol] >= MAX_DIP_ADDS:
+                continue
+            if symbol not in state.positions or state.positions[symbol].qty == 0:
+                continue
+            close = state.close(symbol)
+            high = BOOK.recent_highs.get(symbol, close)
+            if high is None or high <= 0 or close is None:
+                continue
+            dip_bps = (high - close) * 10000 // high
+            # Only add if still positive relative and meaningful dip
+            if dip_bps >= DIP_THRESHOLD_BPS and risk_adjusted_relative(symbol) > -20:
+                add_amt = min(state.equity * DIP_ADD_PCT // 10000, cash_left // 2)
+                order = buy_order(state, symbol, add_amt, cash_left)
+                if order is not None:
+                    add(order)
+                    BOOK.dip_adds[symbol] += 1
+                    BOOK.recent_highs[symbol] = close  # reset high after add
 
-    # Confidence / signal strength for exposure scaling (0-10000 bps of equity)
-    max_signal = max(nvda_ra, tsla_ra, qqq_ra, 0)
-    confidence = min(10000, max(4000, max_signal * 2))  # scale exposure by signal
-
-    # Market filter: softer threshold
-    if spy_score < -150:
-        # Very weak market → mostly cash or tiny SPYX
-        targets = {"SPYX": min(2000, confidence // 5)} if spy_score > -250 else {}
-    else:
-        # Prefer high-beta pair when both positive
-        high_beta_pos = nvda_ra > 0 and tsla_ra > 0
-        if high_beta_pos:
-            # Balanced tilt toward the stronger of the two, scaled by confidence
-            total = nvda_ra + tsla_ra
-            if total > 0:
-                base = confidence // 2
-                nvda_share = base + (nvda_ra * (confidence // 10) // total)
-                tsla_share = base + (tsla_ra * (confidence // 10) // total)
-                # Cap individual and ensure reasonable sum
-                nvda_share = min(7000, max(2500, nvda_share))
-                tsla_share = min(7000, max(2500, tsla_share))
-                # Scale down if sum too high
-                total_share = nvda_share + tsla_share
-                if total_share > confidence:
-                    scale = confidence * 10000 // total_share
-                    nvda_share = nvda_share * scale // 10000
-                    tsla_share = tsla_share * scale // 10000
-                targets = {"NVDAX": nvda_share, "TSLAX": tsla_share}
-            else:
-                targets = {"NVDAX": confidence // 2, "TSLAX": confidence // 2}
-        else:
-            # Fall back to top candidates by risk-adjusted score
-            candidates = [("NVDAX", nvda_ra), ("TSLAX", tsla_ra), ("QQQX", qqq_ra)]
-            candidates.sort(key=lambda x: x[1], reverse=True)
-            top_sym, top_s = candidates[0]
-            second_sym, second_s = candidates[1]
-
-            if top_s > 30:
-                gap = top_s - second_s
-                if gap > 80:
-                    targets = {top_sym: confidence * 65 // 100, second_sym: confidence * 20 // 100}
-                else:
-                    targets = {top_sym: confidence * 55 // 100, second_sym: confidence * 30 // 100}
-            elif top_s > 0:
-                targets = {top_sym: confidence * 40 // 100, second_sym: confidence * 25 // 100}
-            else:
-                targets = {"SPYX": confidence * 30 // 100} if spy_score > -50 else {}
-
-    for symbol, pct in targets.items():
-        if symbol not in bars_here and symbol != "SPYX":
-            continue
-        target_amt = state.equity * pct // 10000
-        order = buy_order(state, symbol, target_amt, cash_left)
-        if order is not None:
-            add(order)
-
-    BOOK.allocated = True
     return orders
 
 

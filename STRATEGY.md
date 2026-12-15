@@ -1,13 +1,13 @@
-# Strategy (v11 — risk-adjusted relative strength + exposure scaling)
+# Strategy (v12 — risk-adjusted relative strength + exposure scaling + limited dip sleeve)
 
-## Changes from v10
+## Changes from v11
 
-v10 used fixed allocation percentages. v11 scales the total exposure by the strength of the risk-adjusted signal (confidence), while keeping the one-shot hold approach:
+v11 was pure one-shot hold. v12 keeps that core while adding a small opportunistic dip sleeve:
 
-- **Signal-based exposure scaling**: Total deployed capital is scaled by the strongest risk-adjusted relative score (capped, with a floor). Stronger signals lead to higher exposure; weak signals stay more defensive.
-- **Refined high-beta tilt**: When both NVDAX and TSLAX are positive, the 50/50 base is tilted and then scaled by confidence, with better sum-capping to avoid over-allocation.
-- **Adaptive fallback weights**: Fallback ranking now also uses the confidence scalar instead of hard-coded percentages.
-- Still pure one-time entry + hold to the end. Zero rebalance, minimal fee drag.
+- **Core allocation unchanged**: risk-adjusted relative strength, confidence scaling, dual high-beta preference, market filter.
+- **Dip sleeve**: After the initial allocation, if a held high-beta symbol (NVDAX/TSLAX) dips ≥80 bps from its recent high and the relative signal remains non-negative, buy a small additional slice (up to ~15% of equity, max 2 adds per symbol) using remaining cash.
+- Still minimal trading: the sleeve is strictly additive (no sells/rebalances), capped, and only on meaningful dips with supportive signals. Fee drag stays low.
+- Improves participation in mean-reversion moves common in 1-minute bars without the over-trading that hurt earlier versions.
 
 ## Parameters
 
@@ -21,7 +21,10 @@ v10 used fixed allocation percentages. v11 scales the total exposure by the stre
 | Confidence | min(10000, max(4000, max_signal × 2)) |
 | High-beta both positive | ~half confidence each, tilted, sum-capped |
 | Market filter | If SPYX score < −150 → defensive |
-| Subsequent trading | None |
+| Dip threshold | 80 bps from recent high |
+| Max dip adds | 2 per symbol |
+| Dip add size | up to 15% equity |
+| Subsequent trading | Only limited dip adds |
 | Max slippage | 100 bps |
 
 Determinism, safety checks, and integer arithmetic are unchanged.
