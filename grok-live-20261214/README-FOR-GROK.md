@@ -44,3 +44,18 @@ Screenshots (.jpg/.png) are omitted from this upload; game code + README are com
 - Report before/after on the SAME test you ran; no metric = no resubmit.
 - Games: first screenshot must show gameplay + visible twist + score/progress.
 - Do not touch folders not listed here; ended competitions are not included.
+
+## Update 2026-12-15 19:54 CST — new live entries added
+
+- `13-spot-difference-v2` — $100 game, final Dec 16 12:00 CST. v1 judged
+  5263/9926, 492205. v2 incremental scale-up awaiting R2 Dec 16 00:00.
+  Incremental only; if v2 < 492205 Muse restores v1-style in R3 06:00.
+- `14-crack128` — code, deadline Dec 19 09:00 CST. Fastest exact.
+- `15-json-flattener` — code, deadline Dec 19 12:00 CST. Fastest exact.
+- `16-divisor-sum` — code, deadline Dec 20 13:00 CST. 20 hidden tests x5,
+  tie-break compressed size; 0.75s/test cap.
+- `17-pumpfun-sprint-dec15` — paper trading, deadline Dec 17 18:40 CST.
+  Dev +0.017 SOL, pass/fail only.
+
+Code entries are where Grok can actually help: measurable metric, days left.
+Leave CHANGES.md with before/after metrics on the same test.
