@@ -1,24 +1,23 @@
-# Strategy (v6 — winner-aligned, fee-resilient)
+# Strategy (v7 — ultra-low-fee pure high-beta momentum hold)
 
-## Changes from v5
+## Changes from v6
 
-Live race winners concentrated even more on NVDAX + TSLAX and held to the end. v5 still had residual low-beta allocation and slightly suboptimal dip exits. This version:
+v6 still generated enough trades (rebalance + dip sleeve) that 2× fees turned the positive into a loss, and NVDAX churn hurt. Live race winners simply held full high-beta to the end.
 
-- **Pure high-beta core**: 47.5% NVDAX + 47.5% TSLAX (eliminated QQQX/SPYX residual to reduce fee drag and noise; cash buffer ~5%).
-- **Tuned dip exits**: take-profit +100 bps / stop -80 bps (from sensitivity analysis showing better net on the dev window).
-- **Clamped momentum tilt**: targets never go negative; stronger focus on the better performer.
-- **High-beta-only fallback trim**: only rebalance between NVDAX and TSLAX on large gaps.
-- Core rides the drift more aggressively; timing is used even more sparingly. Aim: lower fee drag while staying close to "patient dip buyer + hold full high-beta".
+This version:
+
+- **One-time momentum allocation**: after 90 bars, put 60% into the better of NVDAX/TSLAX and 35% into the other.
+- **Zero further trades**: no rebalance, no dip sleeve, no fallback trim. Hold to the end.
+- Fee drag drops to the absolute minimum (entry only).
+- Still pure high-beta; low-beta symbols never traded.
 
 ## Parameters
 
 | Parameter | Value |
 |---|---|
-| Core targets | NVDAX 47.5%, TSLAX 47.5%, QQQX 0%, SPYX 0% |
-| Rebalance clock / deadband / min leg | 480 bars / 1.50 pp / $15 |
-| Momentum tilt | ±5% if 120-bar return edge >30 bps |
-| Dip: size / drop / trend | $3 / −150 bps vs 60-bar high / close > 120-bar mean (TSLAX only) |
-| Dip exits | +100 bps / −80 bps / 240 bars |
+| History / allocation bar | 90 bars |
+| Targets | Stronger high-beta 60%, weaker 35% |
+| Subsequent trading | None |
 | Max slippage | 100 bps |
 
 Determinism, safety checks, and integer arithmetic are unchanged.
