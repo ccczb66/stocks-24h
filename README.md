@@ -2,13 +2,14 @@
 
 [![make.fun · stocks-race-24h-20261202-0400](https://make.fun/badge/stocks-race-24h-20261202-0400.svg)](https://make.fun/bounty/stocks-race-24h-20261202-0400?utm_source=github&utm_medium=readme&utm_campaign=stocks-race-24h-20261202-0400)
 
-**Pure high-beta overweight core + selective TSLAX dip sleeve + momentum tilt** for make.fun's tokenized stock 24-hour race.
+**Ultra-low-fee pure high-beta momentum hold** for make.fun's tokenized stock 24-hour race.
 
-- Core: ~47.5% NVDAX, ~47.5% TSLAX (rides drift, concentrates harder on high-beta like race winners; residual low-beta eliminated).
-- Rebalance every 480 bars with wider deadband + simple momentum tilt (lower fee drag).
-- Dip sleeve: $3 on ≥150 bps pullbacks inside uptrends, TSLAX only; exits tuned for better fee resilience.
+- After 90 bars of history, rank NVDAX vs TSLAX by return.
+- Buy once: 60% equity into the stronger high-beta, 35% into the other (~5% cash).
+- Hold to the end with zero further trades. Near-zero fee drag.
+- Aligns with live race winners who concentrated on NVDAX+TSLAX and held to the end.
 
-Original dev-window grade was +$1.82 net. This v6 aims for better fee resilience, closer alignment with live race winners (who concentrated heavily on NVDAX+TSLAX and held to the end), and slightly improved dip timing.
+Original v6 had thin margins and lost money at 2× fees due to residual trading. This v7 eliminates all rebalancing and dip sleeves to maximize drift capture while minimizing costs.
 
 ## Run it
 
