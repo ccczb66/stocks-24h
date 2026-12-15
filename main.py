@@ -1,7 +1,7 @@
 """Ultra-low-fee adaptive high-beta momentum hold for the tokenized-stock 24-hour race.
 
-Strategy (v10 — risk-adjusted relative strength + balanced high-beta hold)
--------------------------------------------------------------------------
+Strategy (v11 — improved risk-adjusted relative strength + exposure scaling)
+--------------------------------------------------------------------------
 Minute bars are mostly noise around a slow upward drift. Any timing or
 rebalancing loses to ~42 bps round-trip costs. Race winners held full
 NVDAX+TSLAX to the end. This bot:
@@ -13,6 +13,7 @@ NVDAX+TSLAX to the end. This bot:
 4. One-shot adaptive allocation after 120 bars:
    - Strong preference for holding both high-beta (NVDAX + TSLAX) when both
      have positive relative strength (tilted by risk-adjusted score).
+   - Scale total exposure by the strength of the signal (confidence).
    - Market filter softens exposure when SPYX is weak.
 5. Holds to the end. Zero rebalance, zero dip sleeve, minimal fees.
 6. Defensive: prefer SPYX or cash if high-beta underperform.
@@ -138,25 +139,36 @@ def on_batch(state, batch):
     qqq_ra = risk_adjusted_relative("QQQX")
     spy_score = score_symbol("SPYX")
 
+    # Confidence / signal strength for exposure scaling (0-10000 bps of equity)
+    max_signal = max(nvda_ra, tsla_ra, qqq_ra, 0)
+    confidence = min(10000, max(4000, max_signal * 2))  # scale exposure by signal
+
     # Market filter: softer threshold
     if spy_score < -150:
         # Very weak market → mostly cash or tiny SPYX
-        targets = {"SPYX": 2000} if spy_score > -250 else {}
+        targets = {"SPYX": min(2000, confidence // 5)} if spy_score > -250 else {}
     else:
         # Prefer high-beta pair when both positive
         high_beta_pos = nvda_ra > 0 and tsla_ra > 0
         if high_beta_pos:
-            # Balanced tilt toward the stronger of the two
+            # Balanced tilt toward the stronger of the two, scaled by confidence
             total = nvda_ra + tsla_ra
             if total > 0:
-                nvda_share = 4500 + (nvda_ra * 1500 // total)
-                tsla_share = 4500 + (tsla_ra * 1500 // total)
-                # Cap and ensure sum ≈ 9000
-                nvda_share = min(6500, max(3500, nvda_share))
-                tsla_share = min(6500, max(3500, tsla_share))
+                base = confidence // 2
+                nvda_share = base + (nvda_ra * (confidence // 10) // total)
+                tsla_share = base + (tsla_ra * (confidence // 10) // total)
+                # Cap individual and ensure reasonable sum
+                nvda_share = min(7000, max(2500, nvda_share))
+                tsla_share = min(7000, max(2500, tsla_share))
+                # Scale down if sum too high
+                total_share = nvda_share + tsla_share
+                if total_share > confidence:
+                    scale = confidence * 10000 // total_share
+                    nvda_share = nvda_share * scale // 10000
+                    tsla_share = tsla_share * scale // 10000
                 targets = {"NVDAX": nvda_share, "TSLAX": tsla_share}
             else:
-                targets = {"NVDAX": 4500, "TSLAX": 4500}
+                targets = {"NVDAX": confidence // 2, "TSLAX": confidence // 2}
         else:
             # Fall back to top candidates by risk-adjusted score
             candidates = [("NVDAX", nvda_ra), ("TSLAX", tsla_ra), ("QQQX", qqq_ra)]
@@ -167,13 +179,13 @@ def on_batch(state, batch):
             if top_s > 30:
                 gap = top_s - second_s
                 if gap > 80:
-                    targets = {top_sym: 6500, second_sym: 2000}
+                    targets = {top_sym: confidence * 65 // 100, second_sym: confidence * 20 // 100}
                 else:
-                    targets = {top_sym: 5500, second_sym: 3000}
+                    targets = {top_sym: confidence * 55 // 100, second_sym: confidence * 30 // 100}
             elif top_s > 0:
-                targets = {top_sym: 4000, second_sym: 2500}
+                targets = {top_sym: confidence * 40 // 100, second_sym: confidence * 25 // 100}
             else:
-                targets = {"SPYX": 3000} if spy_score > -50 else {}
+                targets = {"SPYX": confidence * 30 // 100} if spy_score > -50 else {}
 
     for symbol, pct in targets.items():
         if symbol not in bars_here and symbol != "SPYX":

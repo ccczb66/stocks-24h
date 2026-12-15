@@ -1,13 +1,12 @@
-# Strategy (v10 — risk-adjusted relative strength + balanced high-beta hold)
+# Strategy (v11 — risk-adjusted relative strength + exposure scaling)
 
-## Changes from v9
+## Changes from v10
 
-v9 used raw relative multi-horizon scores. v10 adds a simple volatility adjustment and prefers more balanced high-beta holdings when both NVDAX and TSLAX show positive relative strength (closer to observed race winners):
+v10 used fixed allocation percentages. v11 scales the total exposure by the strength of the risk-adjusted signal (confidence), while keeping the one-shot hold approach:
 
-- **Risk-adjusted scoring**: Relative strength is divided by a volatility proxy (mean absolute 1-bar return over 60 bars). High-volatility names receive lower effective scores.
-- **Balanced high-beta preference**: When both NVDAX and TSLAX have positive risk-adjusted relative scores, allocate ~45/45 tilted toward the stronger name (still one-shot). This matches the "hold full NVDAX+TSLAX" pattern of top leaderboard entries.
-- **Softer market filter**: Defensive threshold moved to SPYX score < −150; still reduces exposure in weak markets but less aggressively.
-- **Fallback ranking**: When the balanced high-beta condition is not met, rank by risk-adjusted score and allocate to top two with adaptive weights.
+- **Signal-based exposure scaling**: Total deployed capital is scaled by the strongest risk-adjusted relative score (capped, with a floor). Stronger signals lead to higher exposure; weak signals stay more defensive.
+- **Refined high-beta tilt**: When both NVDAX and TSLAX are positive, the 50/50 base is tilted and then scaled by confidence, with better sum-capping to avoid over-allocation.
+- **Adaptive fallback weights**: Fallback ranking now also uses the confidence scalar instead of hard-coded percentages.
 - Still pure one-time entry + hold to the end. Zero rebalance, minimal fee drag.
 
 ## Parameters
@@ -19,7 +18,8 @@ v9 used raw relative multi-horizon scores. v10 adds a simple volatility adjustme
 | Relative score | absolute(symbol) − absolute(SPYX) |
 | Volatility proxy | Mean abs 1-bar return (bps) over 60 bars |
 | Risk-adjusted score | relative × 100 / (vol + 20) |
-| High-beta both positive | ~45/45 tilted by risk-adjusted strength |
+| Confidence | min(10000, max(4000, max_signal × 2)) |
+| High-beta both positive | ~half confidence each, tilted, sum-capped |
 | Market filter | If SPYX score < −150 → defensive |
 | Subsequent trading | None |
 | Max slippage | 100 bps |
