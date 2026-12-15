@@ -1,20 +1,21 @@
 """Ultra-low-fee adaptive high-beta momentum hold for the tokenized-stock 24-hour race.
 
-Strategy (v9 — relative strength + market filter)
--------------------------------------------------
+Strategy (v10 — risk-adjusted relative strength + balanced high-beta hold)
+-------------------------------------------------------------------------
 Minute bars are mostly noise around a slow upward drift. Any timing or
 rebalancing loses to ~42 bps round-trip costs. Race winners held full
 NVDAX+TSLAX to the end. This bot:
 
 1. Builds 120 bars of history after warmup.
-2. Scores NVDAX and TSLAX with multi-horizon returns (30/60/120 bars),
-   adjusted relative to SPYX for true relative strength.
-3. Applies a simple market filter: if SPYX is significantly down, reduce
-   exposure or stay in cash.
-4. Buys once with adaptive weights: stronger high-beta gets 55-75% based on
-   score gap and relative strength; cash buffer 10-25%. No further trades.
+2. Scores symbols with multi-horizon returns (30/60/120), relative to SPYX.
+3. Applies a simple volatility adjustment (mean absolute 1-bar return over 60 bars)
+   so high-vol names are not over-weighted.
+4. One-shot adaptive allocation after 120 bars:
+   - Strong preference for holding both high-beta (NVDAX + TSLAX) when both
+     have positive relative strength (tilted by risk-adjusted score).
+   - Market filter softens exposure when SPYX is weak.
 5. Holds to the end. Zero rebalance, zero dip sleeve, minimal fees.
-6. Defensive: prefer SPYX or cash if both high-beta underperform the market.
+6. Defensive: prefer SPYX or cash if high-beta underperform.
 
 All integer arithmetic, fixed symbol order, no randomness/clock/network.
 """
@@ -34,6 +35,7 @@ DOLLAR = USDC
 
 HISTORY_BARS = 120
 ALLOC_BAR = 120          # after this many scored bars, allocate once
+VOL_WINDOW = 60
 
 
 class Book:
@@ -64,7 +66,7 @@ def horizon_return(symbol, bars):
 
 
 def score_symbol(symbol):
-    # Weighted multi-horizon: more weight on longer
+    """Weighted multi-horizon absolute return (bps)."""
     r30 = horizon_return(symbol, 30)
     r60 = horizon_return(symbol, 60)
     r120 = horizon_return(symbol, 120)
@@ -74,6 +76,34 @@ def score_symbol(symbol):
 def relative_score(symbol, benchmark="SPYX"):
     """Relative strength vs benchmark."""
     return score_symbol(symbol) - score_symbol(benchmark)
+
+
+def vol_proxy(symbol, window=VOL_WINDOW):
+    """Simple volatility proxy: mean absolute 1-bar return (bps) over window.
+
+    Higher value = more volatile. Used to risk-adjust scores.
+    """
+    hist = BOOK.history.get(symbol, [])
+    if len(hist) < window + 1:
+        return 80  # neutral default
+    abs_rets = []
+    for i in range(1, window + 1):
+        prev = hist[-i - 1]
+        if prev <= 0:
+            continue
+        ret = abs((hist[-i] - prev) * 10000 // prev)
+        abs_rets.append(ret)
+    if not abs_rets:
+        return 80
+    return max(20, sum(abs_rets) // len(abs_rets))
+
+
+def risk_adjusted_relative(symbol):
+    """Relative strength penalized by volatility."""
+    rel = relative_score(symbol)
+    vol = vol_proxy(symbol)
+    # Scale so higher vol reduces the effective score (integer)
+    return rel * 100 // (vol + 20)
 
 
 def on_batch(state, batch):
@@ -102,39 +132,48 @@ def on_batch(state, batch):
     if BOOK.allocated or state.seq < ALLOC_BAR:
         return orders
 
-    # One-time adaptive allocation based on multi-horizon relative momentum
-    nvda_rel = relative_score("NVDAX")
-    tsla_rel = relative_score("TSLAX")
+    # One-time adaptive allocation based on risk-adjusted relative momentum
+    nvda_ra = risk_adjusted_relative("NVDAX")
+    tsla_ra = risk_adjusted_relative("TSLAX")
+    qqq_ra = risk_adjusted_relative("QQQX")
     spy_score = score_symbol("SPYX")
-    qqq_rel = relative_score("QQQX")
 
-    # Market filter: if SPYX down hard, stay defensive
-    if spy_score < -100:
-        # Stay mostly cash or small SPYX
-        if spy_score > -200:
-            targets = {"SPYX": 3000}
-        else:
-            targets = {}
+    # Market filter: softer threshold
+    if spy_score < -150:
+        # Very weak market → mostly cash or tiny SPYX
+        targets = {"SPYX": 2000} if spy_score > -250 else {}
     else:
-        # Choose top high-beta by relative strength
-        candidates = [("NVDAX", nvda_rel), ("TSLAX", tsla_rel), ("QQQX", qqq_rel)]
-        candidates.sort(key=lambda x: x[1], reverse=True)
-        top_sym, top_s = candidates[0]
-        second_sym, second_s = candidates[1]
-
-        gap = top_s - second_s
-        if top_s > 50:  # meaningful outperformance
-            if gap > 250:
-                targets = {top_sym: 7000, second_sym: 2000}
-            elif gap > 80:
-                targets = {top_sym: 6000, second_sym: 2500}
+        # Prefer high-beta pair when both positive
+        high_beta_pos = nvda_ra > 0 and tsla_ra > 0
+        if high_beta_pos:
+            # Balanced tilt toward the stronger of the two
+            total = nvda_ra + tsla_ra
+            if total > 0:
+                nvda_share = 4500 + (nvda_ra * 1500 // total)
+                tsla_share = 4500 + (tsla_ra * 1500 // total)
+                # Cap and ensure sum ≈ 9000
+                nvda_share = min(6500, max(3500, nvda_share))
+                tsla_share = min(6500, max(3500, tsla_share))
+                targets = {"NVDAX": nvda_share, "TSLAX": tsla_share}
             else:
-                targets = {top_sym: 5000, second_sym: 3500}
-        elif top_s > 0:
-            targets = {top_sym: 4500, second_sym: 3000}
+                targets = {"NVDAX": 4500, "TSLAX": 4500}
         else:
-            # underperform market: small SPYX or cash
-            targets = {"SPYX": 2500} if spy_score > 0 else {}
+            # Fall back to top candidates by risk-adjusted score
+            candidates = [("NVDAX", nvda_ra), ("TSLAX", tsla_ra), ("QQQX", qqq_ra)]
+            candidates.sort(key=lambda x: x[1], reverse=True)
+            top_sym, top_s = candidates[0]
+            second_sym, second_s = candidates[1]
+
+            if top_s > 30:
+                gap = top_s - second_s
+                if gap > 80:
+                    targets = {top_sym: 6500, second_sym: 2000}
+                else:
+                    targets = {top_sym: 5500, second_sym: 3000}
+            elif top_s > 0:
+                targets = {top_sym: 4000, second_sym: 2500}
+            else:
+                targets = {"SPYX": 3000} if spy_score > -50 else {}
 
     for symbol, pct in targets.items():
         if symbol not in bars_here and symbol != "SPYX":
