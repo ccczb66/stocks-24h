@@ -1,13 +1,12 @@
-# Strategy (v12 — risk-adjusted relative strength + exposure scaling + limited dip sleeve)
+# Strategy (v13 — stronger dual high-beta bias + tighter dip sleeve)
 
-## Changes from v11
+## Changes from v12
 
-v11 was pure one-shot hold. v12 keeps that core while adding a small opportunistic dip sleeve:
-
-- **Core allocation unchanged**: risk-adjusted relative strength, confidence scaling, dual high-beta preference, market filter.
-- **Dip sleeve**: After the initial allocation, if a held high-beta symbol (NVDAX/TSLAX) dips ≥80 bps from its recent high and the relative signal remains non-negative, buy a small additional slice (up to ~15% of equity, max 2 adds per symbol) using remaining cash.
-- Still minimal trading: the sleeve is strictly additive (no sells/rebalances), capped, and only on meaningful dips with supportive signals. Fee drag stays low.
-- Improves participation in mean-reversion moves common in 1-minute bars without the over-trading that hurt earlier versions.
+- **Stronger dual high-beta preference**: when both NVDAX and TSLAX show positive risk-adjusted relative strength, allocate a higher floor (~42% each) plus tilt, targeting closer to the pure high-beta hold that won the original race.
+- **Higher confidence floor**: base exposure starts higher (5500+) so the bot is less under-invested on moderate signals.
+- **Tighter dip sleeve**: threshold lowered to 70 bps (from 80), single-add size raised to 18% of equity, still capped at 2 adds per symbol and only when relative signal remains supportive.
+- **Cleaner market filter**: defensive SPYX only on clearer weakness (SPYX score < -180) and with a smaller size.
+- Core remains one-shot allocation + pure hold + limited additive dips only. Zero rebalancing, integer arithmetic, deterministic.
 
 ## Parameters
 
@@ -18,12 +17,12 @@ v11 was pure one-shot hold. v12 keeps that core while adding a small opportunist
 | Relative score | absolute(symbol) − absolute(SPYX) |
 | Volatility proxy | Mean abs 1-bar return (bps) over 60 bars |
 | Risk-adjusted score | relative × 100 / (vol + 20) |
-| Confidence | min(10000, max(4000, max_signal × 2)) |
-| High-beta both positive | ~half confidence each, tilted, sum-capped |
-| Market filter | If SPYX score < −150 → defensive |
-| Dip threshold | 80 bps from recent high |
+| Confidence | min(10000, max(5500, max_signal × 2.5)) |
+| High-beta both positive | ~42% floor each + tilt, sum-capped to confidence |
+| Market filter | If SPYX score < −180 → light defensive |
+| Dip threshold | 70 bps from recent high |
 | Max dip adds | 2 per symbol |
-| Dip add size | up to 15% equity |
+| Dip add size | up to 18% equity |
 | Subsequent trading | Only limited dip adds |
 | Max slippage | 100 bps |
 

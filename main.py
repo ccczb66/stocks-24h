@@ -1,7 +1,7 @@
 """Ultra-low-fee adaptive high-beta momentum hold with limited dip sleeve for the tokenized-stock 24-hour race.
 
-Strategy (v12 — risk-adjusted relative strength + exposure scaling + opportunistic dip adds)
-------------------------------------------------------------------------------------------
+Strategy (v13 — stronger dual high-beta bias + tighter opportunistic dip sleeve)
+--------------------------------------------------------------------------------
 Minute bars are mostly noise around a slow upward drift. Any timing or
 rebalancing loses to ~42 bps round-trip costs. Race winners held full
 NVDAX+TSLAX to the end. This bot:
@@ -9,8 +9,8 @@ NVDAX+TSLAX to the end. This bot:
 1. Builds 120 bars of history after warmup.
 2. Scores symbols with multi-horizon returns (30/60/120), relative to SPYX.
 3. Applies a simple volatility adjustment so high-vol names are not over-weighted.
-4. One-shot adaptive allocation after 120 bars (prefer dual high-beta hold when both positive).
-5. After allocation, monitors for significant dips in held positions and adds a small sleeve
+4. One-shot adaptive allocation after 120 bars (strong preference for dual high-beta hold).
+5. After allocation, monitors for dips in held positions and adds a small sleeve
    using remaining cash (max 2 adds per symbol, only if relative signal still supportive).
 6. Holds to the end otherwise. Minimal fees.
 7. Defensive: prefer SPYX or cash if high-beta underperform.
@@ -34,9 +34,9 @@ DOLLAR = USDC
 HISTORY_BARS = 120
 ALLOC_BAR = 120
 VOL_WINDOW = 60
-DIP_THRESHOLD_BPS = 80          # buy more on 0.8% dip from recent high
+DIP_THRESHOLD_BPS = 70          # buy more on 0.7% dip from recent high (was 80)
 MAX_DIP_ADDS = 2                # per symbol
-DIP_ADD_PCT = 1500              # 15% of remaining equity max per add
+DIP_ADD_PCT = 1800              # 18% of equity max per add (was 15%)
 
 
 class Book:
@@ -140,20 +140,24 @@ def on_batch(state, batch):
         spy_score = score_symbol("SPYX")
 
         max_signal = max(nvda_ra, tsla_ra, qqq_ra, 0)
-        confidence = min(10000, max(4000, max_signal * 2))
+        # Higher floor and stronger scaling toward full exposure when signal is decent
+        confidence = min(10000, max(5500, max_signal * 25 // 10))
 
-        if spy_score < -150:
-            targets = {"SPYX": min(2000, confidence // 5)} if spy_score > -250 else {}
+        if spy_score < -180:
+            # More defensive only on clear weakness
+            targets = {"SPYX": min(1500, confidence // 6)} if spy_score > -280 else {}
         else:
             high_beta_pos = nvda_ra > 0 and tsla_ra > 0
             if high_beta_pos:
                 total = nvda_ra + tsla_ra
                 if total > 0:
-                    base = confidence // 2
-                    nvda_share = base + (nvda_ra * (confidence // 10) // total)
-                    tsla_share = base + (tsla_ra * (confidence // 10) // total)
-                    nvda_share = min(7000, max(2500, nvda_share))
-                    tsla_share = min(7000, max(2500, tsla_share))
+                    # Stronger dual high-beta preference (closer to race winners)
+                    base = confidence * 42 // 100          # ~42% each as floor
+                    tilt = confidence * 16 // 100          # remaining tilt budget
+                    nvda_share = base + (nvda_ra * tilt // total)
+                    tsla_share = base + (tsla_ra * tilt // total)
+                    nvda_share = min(7200, max(2800, nvda_share))
+                    tsla_share = min(7200, max(2800, tsla_share))
                     total_share = nvda_share + tsla_share
                     if total_share > confidence:
                         scale = confidence * 10000 // total_share
@@ -167,16 +171,16 @@ def on_batch(state, batch):
                 candidates.sort(key=lambda x: x[1], reverse=True)
                 top_sym, top_s = candidates[0]
                 second_sym, second_s = candidates[1]
-                if top_s > 30:
+                if top_s > 25:
                     gap = top_s - second_s
-                    if gap > 80:
-                        targets = {top_sym: confidence * 65 // 100, second_sym: confidence * 20 // 100}
+                    if gap > 70:
+                        targets = {top_sym: confidence * 70 // 100, second_sym: confidence * 18 // 100}
                     else:
-                        targets = {top_sym: confidence * 55 // 100, second_sym: confidence * 30 // 100}
+                        targets = {top_sym: confidence * 58 // 100, second_sym: confidence * 28 // 100}
                 elif top_s > 0:
-                    targets = {top_sym: confidence * 40 // 100, second_sym: confidence * 25 // 100}
+                    targets = {top_sym: confidence * 45 // 100, second_sym: confidence * 25 // 100}
                 else:
-                    targets = {"SPYX": confidence * 30 // 100} if spy_score > -50 else {}
+                    targets = {"SPYX": confidence * 25 // 100} if spy_score > -40 else {}
 
         for symbol, pct in targets.items():
             if symbol not in bars_here and symbol != "SPYX":
@@ -206,8 +210,8 @@ def on_batch(state, batch):
             if high is None or high <= 0 or close is None:
                 continue
             dip_bps = (high - close) * 10000 // high
-            # Only add if still positive relative and meaningful dip
-            if dip_bps >= DIP_THRESHOLD_BPS and risk_adjusted_relative(symbol) > -20:
+            # Only add if still non-negative relative and meaningful dip
+            if dip_bps >= DIP_THRESHOLD_BPS and risk_adjusted_relative(symbol) > -15:
                 add_amt = min(state.equity * DIP_ADD_PCT // 10000, cash_left // 2)
                 order = buy_order(state, symbol, add_amt, cash_left)
                 if order is not None:
